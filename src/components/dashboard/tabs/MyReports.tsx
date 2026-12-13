@@ -1,0 +1,200 @@
+"use client";
+import { useState } from "react";
+import { motion } from "framer-motion";
+import { Check, Eye, Volume2 } from "lucide-react";
+import { MapPin as MapPinType, STATUS_STAGES, IssueStatus } from "@/lib/mockData";
+import { STATUS_CONFIG, CATEGORY_CONFIG, SEVERITY_CONFIG } from "@/lib/categoryConfig";
+import { speakStatus } from "@/lib/voiceUtils";
+
+interface Props {
+  issues: MapPinType[];
+  onViewResolved: (issue: MapPinType) => void;
+  onPinFocus: (issue: MapPinType) => void;
+}
+
+// Map every IssueStatus onto a workflow stage so the stepper never breaks:
+// reopened counts as rework after "Work Started"; pending_approval rides the
+// proof stage until authority signs off.
+function StageIndex(status: IssueStatus): number {
+  const map: Partial<Record<IssueStatus, string>> = {
+    pending_approval: "proof_uploaded",
+    reopened: "work_in_progress",
+  };
+  const stageKey = map[status] ?? status;
+  const idx = STATUS_STAGES.findIndex((s) => s.key === stageKey);
+  return idx === -1 ? 0 : idx;
+}
+
+function WorkflowStepper({ status }: { status: IssueStatus }) {
+  const current = StageIndex(status);
+  const isReopened = status === "reopened";
+  const activeCls = isReopened ? "border-orange-500 text-orange-600 shadow-md shadow-orange-100" : "border-emerald-500 text-emerald-600 shadow-md shadow-emerald-200";
+
+  return (
+    <div className="mt-3 overflow-x-auto pb-1">
+      <div className="flex items-start gap-0 min-w-max">
+        {STATUS_STAGES.map((stage, i) => {
+          const done = i < current;
+          const active = i === current;
+          return (
+            <div key={stage.key} className="flex items-center">
+              <div className="flex flex-col items-center gap-1">
+                <div
+                  className={`w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold border-2 transition-all ${
+                    done
+                      ? "bg-emerald-500 border-emerald-500 text-white"
+                      : active
+                      ? `bg-white ${activeCls}`
+                      : "bg-white border-slate-200 text-slate-400"
+                  }`}
+                >
+                  {done ? <Check size={11} strokeWidth={3} /> : <span>{i + 1}</span>}
+                </div>
+                <span
+                  className={`text-center text-xs font-medium leading-tight max-w-[64px] ${
+                    active ? "text-emerald-700 font-semibold" : done ? "text-slate-600" : "text-slate-400"
+                  }`}
+                  style={{ fontSize: "9px" }}
+                >
+                  {stage.label}
+                </span>
+              </div>
+              {/* Connector */}
+              {i < STATUS_STAGES.length - 1 && (
+                <div
+                  className={`w-8 h-0.5 mb-5 mx-0.5 transition-colors ${
+                    i < current ? "bg-emerald-500" : "bg-slate-200"
+                  }`}
+                />
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+export default function MyReports({ issues, onViewResolved, onPinFocus }: Props) {
+  const [expanded, setExpanded] = useState<string | null>(issues[0]?.id ?? null);
+
+  if (issues.length === 0) {
+    return (
+      <div className="p-8 text-center">
+        <p className="text-slate-400 text-sm">No reports yet.</p>
+        <p className="text-xs text-slate-400 mt-1">
+          Tap <strong>+ Report Civic Issue</strong> to get started.
+        </p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="p-3 space-y-3">
+      <p className="text-xs font-semibold text-slate-500 uppercase tracking-wide">
+        Your Submissions ({issues.length})
+      </p>
+
+      {issues.map((issue, idx) => {
+        const isExpanded = expanded === issue.id;
+        const isReopenedCtx = issue.status === "reopened";
+        const catCfg = CATEGORY_CONFIG[issue.category];
+        const statusCfg = STATUS_CONFIG[issue.status];
+        const sevCfg = SEVERITY_CONFIG[issue.severity];
+
+        return (
+          <motion.div
+            key={issue.id}
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ delay: idx * 0.06 }}
+            className="bg-white border border-slate-200 rounded-xl overflow-hidden hover:border-slate-300 transition-all"
+          >
+            {/* Card header — always visible */}
+            <button
+              className="w-full text-left p-3"
+              onClick={() => setExpanded(isExpanded ? null : issue.id)}
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-center gap-2 mb-1 flex-wrap">
+                    <span className="text-xs font-mono text-slate-400">{issue.ticketId}</span>
+                    <span
+                      className="flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold"
+                      style={{ color: catCfg.color, background: catCfg.bg }}
+                    >
+                      {catCfg.label}
+                    </span>
+                  </div>
+                  <p className="text-sm font-semibold text-slate-900 leading-snug truncate">
+                    {issue.title}
+                  </p>
+                  <p className="text-xs text-slate-500 mt-0.5">📍 {issue.landmark}</p>
+                </div>
+                <span
+                  className="px-2 py-1 rounded-full text-xs font-bold flex-shrink-0"
+                  style={{ color: statusCfg.color, background: statusCfg.bg }}
+                >
+                  {statusCfg.label}
+                </span>
+              </div>
+            </button>
+
+            {/* Expanded — workflow stepper */}
+            {isExpanded && (
+              <div className="px-3 pb-3 border-t border-slate-100 pt-2">
+                <div className="flex items-center gap-2 mb-2">
+                  <span
+                    className="px-2 py-0.5 rounded-full text-xs font-bold"
+                    style={{ color: sevCfg.color, background: sevCfg.bg }}
+                  >
+                    {sevCfg.label}
+                  </span>
+                  <span className="text-xs text-slate-500">
+                    {issue.confirmations} community confirmations
+                  </span>
+                </div>
+
+                <WorkflowStepper status={issue.status} />
+
+                {isReopenedCtx && (
+                  <p className="mt-2 text-xs font-bold text-orange-700 bg-orange-50 border border-orange-200 rounded-lg px-2.5 py-1.5">
+                    ↩ Returned for rework — authority asked for correction{issue.rejectionNote ? `: ${issue.rejectionNote}` : ""}
+                  </p>
+                )}
+
+                <div className="mt-3 flex gap-2">
+                  {/* Speak status */}
+                  <button
+                    onClick={() => speakStatus(issue.title, issue.status, "en")}
+                    className="flex items-center justify-center gap-1.5 px-3 py-2 bg-sky-50 text-sky-700 border border-sky-200 rounded-xl text-xs font-semibold hover:bg-sky-100 transition-colors"
+                    title="Read status aloud"
+                  >
+                    <Volume2 size={13} />
+                  </button>
+
+                  {/* Show on map */}
+                  <button
+                    onClick={() => onPinFocus(issue)}
+                    className="flex-1 flex items-center justify-center gap-1.5 py-2 bg-slate-100 text-slate-700 rounded-xl text-xs font-semibold hover:bg-slate-200 transition-colors"
+                  >
+                    <Eye size={13} /> Show on Map
+                  </button>
+
+                  {issue.status === "resolved" || issue.status === "proof_uploaded" ? (
+                    <button
+                      onClick={() => onViewResolved(issue)}
+                      className="flex-1 flex items-center justify-center gap-1.5 py-2 bg-emerald-600 text-white rounded-xl text-xs font-semibold hover:bg-emerald-700 transition-colors"
+                    >
+                      <Eye size={13} /> View Proof
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+            )}
+          </motion.div>
+        );
+      })}
+    </div>
+  );
+}
