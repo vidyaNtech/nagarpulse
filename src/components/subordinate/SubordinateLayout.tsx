@@ -3,7 +3,7 @@ import { useState, useRef } from "react";
 import dynamic from "next/dynamic";
 import { AnimatePresence, motion } from "framer-motion";
 import { useSession } from "@/lib/session";
-import { useIssues } from "@/lib/issueStore";
+import { useIssues, OfficerStamp } from "@/lib/issueStore";
 import { useRouter } from "next/navigation";
 import { MapPin as MapPinType } from "@/lib/mockData";
 import { CATEGORY_CONFIG, STATUS_CONFIG, SEVERITY_CONFIG } from "@/lib/categoryConfig";
@@ -57,8 +57,8 @@ const DEMO_AFTERS = [
 ];
 
 // ── Proof Submission Drawer ───────────────────────────────────────────────────
-function ProofDrawer({ issue, officerName, onClose }: {
-  issue: MapPinType; officerName: string; onClose: () => void;
+function ProofDrawer({ issue, officerStamp, onClose }: {
+  issue: MapPinType; officerStamp: OfficerStamp; onClose: () => void;
 }) {
   const { submitProof } = useIssues();
   const [afterImg,    setAfterImg]   = useState("");
@@ -93,7 +93,7 @@ function ProofDrawer({ issue, officerName, onClose }: {
     if (!afterImg || !notes.trim()) return;
     setSubmitting(true);
     await new Promise(r => setTimeout(r, 900));
-    submitProof(issue.id, afterImg, notes, officerName, proofLat, proofLng);
+    submitProof(issue.id, afterImg, notes, officerStamp, proofLat, proofLng);
     setSubmitting(false);
     onClose();
   };
@@ -220,8 +220,8 @@ function ProofDrawer({ issue, officerName, onClose }: {
 }
 
 // ── Task Card ─────────────────────────────────────────────────────────────────
-function TaskCard({ issue, officerName, onFocus, simOffset = 0 }: {
-  issue: MapPinType; officerName: string; onFocus: (i: MapPinType) => void; simOffset?: number;
+function TaskCard({ issue, officerStamp, onFocus, simOffset = 0 }: {
+  issue: MapPinType; officerStamp: OfficerStamp; onFocus: (i: MapPinType) => void; simOffset?: number;
 }) {
   const { acknowledgeIssue } = useIssues();
   const [proofOpen, setProofOpen] = useState(false);
@@ -240,7 +240,7 @@ function TaskCard({ issue, officerName, onFocus, simOffset = 0 }: {
   const handleAck = async () => {
     setAcking(true);
     await new Promise(r => setTimeout(r, 600));
-    acknowledgeIssue(issue.id, officerName);
+    acknowledgeIssue(issue.id, officerStamp);
     setAcking(false);
   };
 
@@ -374,7 +374,7 @@ function TaskCard({ issue, officerName, onFocus, simOffset = 0 }: {
 
       <AnimatePresence>
         {proofOpen && (
-          <ProofDrawer issue={issue} officerName={officerName} onClose={() => setProofOpen(false)} />
+          <ProofDrawer issue={issue} officerStamp={officerStamp} onClose={() => setProofOpen(false)} />
         )}
       </AnimatePresence>
     </>
@@ -397,10 +397,18 @@ export default function SubordinateLayout() {
 
   const handleLogout = () => { logout(); router.replace("/"); };
 
-  // Show issues assigned to this officer (empId match, or all assigned if demo)
+  const officerStamp: OfficerStamp = {
+    name: user?.name ?? "Field Officer",
+    empId: user?.empId,
+    designation: user?.designation,
+  };
+
+  // Show issues assigned to this officer (empId or officer name match in jurisdiction)
   const empId = user?.empId ?? "";
   const myIssues = issues.filter(i =>
-    empId ? i.assignedToId === empId : i.assignedTo !== undefined
+    empId
+      ? i.assignedToId === empId || (user?.name ? i.assignedTo === user.name : false)
+      : i.assignedTo !== undefined
   );
 
   const counts: Record<TabKey, number> = {
@@ -438,12 +446,29 @@ export default function SubordinateLayout() {
           </span>
         </div>
 
-        {/* Role badge */}
-        <div className="flex items-center gap-1.5 bg-white/[0.1] border border-white/20 rounded-full px-3 py-1.5 ml-1">
-          <FileText size={12} className="text-blue-300 flex-shrink-0" />
-          <span className="text-xs font-semibold text-white/90 whitespace-nowrap">
-            🔧 {user?.empId ?? "Field Officer"} · {user?.wardName}
-          </span>
+        {/* Verified Official Badge, Designation & Jurisdiction Lock */}
+        <div className="flex items-center gap-2 bg-white/[0.1] border border-white/20 rounded-xl px-3 py-1.5 ml-1 min-w-0">
+          <FileText size={13} className="text-blue-300 flex-shrink-0" />
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <span className="text-xs font-bold text-white whitespace-nowrap truncate">
+                {user?.name ?? "Field Officer"}
+              </span>
+              {user?.empId && (
+                <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-blue-400/20 text-blue-100 border border-blue-300/30">
+                  {user.empId}
+                </span>
+              )}
+              {user?.designation && (
+                <span className="hidden md:inline text-[11px] text-blue-100/90 font-medium">
+                  · {user.designation}
+                </span>
+              )}
+            </div>
+            <p className="text-[10px] text-emerald-200 font-semibold truncate">
+              🔒 Jurisdiction Lock: {user?.wardName}{user?.department ? ` · ${user.department}` : ""}
+            </p>
+          </div>
         </div>
 
         <div className="flex-1" />
@@ -531,7 +556,7 @@ export default function SubordinateLayout() {
               <div className="p-3 space-y-3">
                 {tabIssues.map(issue => (
                   <TaskCard key={issue.id} issue={issue} simOffset={simOffset}
-                    officerName={user?.name ?? "Field Officer"}
+                    officerStamp={officerStamp}
                     onFocus={i => { setFlyTarget({ lat: i.lat, lng: i.lng, zoom: 16 }); setView("map"); }} />
                 ))}
               </div>

@@ -1,26 +1,30 @@
 "use client";
-import { useState, useRef, useEffect, useCallback } from "react";
+import { useState, useRef, useEffect, useCallback, useMemo } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   X, Camera, Upload, AlertCircle, MapPin as MapPinIcon, Mic, MicOff,
   ChevronRight, ChevronLeft, CheckCircle2, AlertTriangle, Car,
   Zap, Trash2, Droplets, Building2, Loader2, Navigation, Lock,
-  Users, TrendingUp,
+  Users, TrendingUp, Flame, MessageSquare,
 } from "lucide-react";
 import {
   MapPin as MapPinType, IssueCategory, IssueSeverity,
   ROOT_CAUSES, SEVERITY_POINTS,
 } from "@/lib/mockData";
-import { CATEGORY_CONFIG, SEVERITY_CONFIG } from "@/lib/categoryConfig";
+import { CATEGORY_CONFIG, SEVERITY_CONFIG, STATUS_CONFIG } from "@/lib/categoryConfig";
 import { KARNATAKA_DISTRICTS, Ward, resolveDistrictFromLatLng } from "@/lib/karnatakaData";
-import { findNearbyDuplicates, getConfirmationTier } from "@/lib/slaUtils";
+import { getConfirmationTier } from "@/lib/slaUtils";
+import { findSimilarIssues, SimilarIssueMatch } from "@/lib/duplicateDetection";
 import { detectCategoryFromText } from "@/lib/voiceUtils";
+import { useSession } from "@/lib/session";
+import { CATEGORY_ICON_META, normalizeWardAndDistrict, resolveNonOverlappingCoords, isValidLatLng } from "@/lib/issueUtils";
 
 interface Props {
   existingIssues: MapPinType[];
   onClose: () => void;
   onSubmit: (issue: MapPinType) => void;
-  onConfirm?: (id: string) => void;
+  onConfirm?: (id: string, issue?: MapPinType) => void;
+  onOpenExisting?: (issue: MapPinType) => void;
 }
 
 const CATEGORIES: { key: IssueCategory; icon: React.ReactNode }[] = [
@@ -57,35 +61,125 @@ function StepIndicator({ step }: { step: number }) {
 }
 
 // ── Step 1 — Verified Location & Target Ward ───────────────────────────────────
-interface Step1Data { lat: number; lng: number; districtId: string; districtName: string; wardName: string; landmark: string; }
+interface Step1Data {
+  lat: number;
+  lng: number;
+  districtId: string;
+  districtName: string;
+  wardId: string;
+  wardName: string;
+  landmark: string;
+  coordSource: "gps" | "ward" | "manual";
+}
 
-function Step1({ onNext }: { onNext: (d: Step1Data) => void }) {
-  const [lat, setLat] = useState<number | null>(null);
-  const [lng, setLng] = useState<number | null>(null);
+function Step1({
+  existingIssues,
+  defaultDistrictId,
+  defaultWardId,
+  onNext,
+}: {
+  existingIssues: MapPinType[];
+  defaultDistrictId?: string;
+  defaultWardId?: string;
+  onNext: (d: Step1Data) => void;
+}) {
+  const initLoc = normalizeWardAndDistrict({
+    districtId: defaultDistrictId || "mysuru",
+    wardId: defaultWardId || "mys_03",
+  });
+  const initCoords = resolveNonOverlappingCoords(
+    initLoc.wardLat,
+    initLoc.wardLng,
+    initLoc.wardLat,
+    initLoc.wardLng,
+    existingIssues,
+    existingIssues.length + 1,
+  );
+
+  const [lat, setLat] = useState<number | null>(initCoords.lat);
+  const [lng, setLng] = useState<number | null>(initCoords.lng);
+  const [coordSource, setCoordSource] = useState<"gps" | "ward" | "manual">("ward");
   const [gpsLoading, setGpsLoading] = useState(false);
   const [gpsError, setGpsError] = useState("");
   const [verified, setVerified] = useState(false);
-  const [districtId, setDistrictId] = useState("mysuru");
-  const [wardId, setWardId] = useState("mys_03");
+  const [districtId, setDistrictId] = useState(initLoc.districtId);
+  const [wardId, setWardId] = useState(initLoc.wardId);
   const [landmark, setLandmark] = useState("");
-  const [resolvedDistrict, setResolvedDistrict] = useState("Mysuru");
-  const [resolvedWard, setResolvedWard] = useState("Ward 24 • Kuvempunagar");
+  const [resolvedDistrict, setResolvedDistrict] = useState(initLoc.districtName);
+  const [resolvedWard, setResolvedWard] = useState(initLoc.wardName);
 
   const wards: Ward[] = KARNATAKA_DISTRICTS.find((d) => d.id === districtId)?.wards ?? [];
-  const selectedWard = wards.find((w) => w.id === wardId);
 
-  // Update resolved names when dropdowns change
-  useEffect(() => {
+  const handleDistrictChange = (newDistrictId: string) => {
+    setDistrictId(newDistrictId);
+    setWardId("");
+    setVerified(false);
+    setCoordSource("ward");
+    const dist = KARNATAKA_DISTRICTS.find((d) => d.id === newDistrictId);
+    if (dist) {
+      setResolvedDistrict(dist.name);
+      const firstWard = dist.wards[0];
+      if (firstWard) {
+        setResolvedWard(firstWard.name);
+        const coords = resolveNonOverlappingCoords(
+          firstWard.lat,
+          firstWard.lng,
+          firstWard.lat,
+          firstWard.lng,
+          existingIssues,
+          existingIssues.length + 1,
+        );
+        setLat(coords.lat);
+        setLng(coords.lng);
+      } else {
+        setResolvedWard("");
+        setLat(dist.lat);
+        setLng(dist.lng);
+      }
+    }
+  };
+
+  const handleWardChange = (newWardId: string) => {
+    setWardId(newWardId);
+    setVerified(false);
+    setCoordSource("ward");
     const dist = KARNATAKA_DISTRICTS.find((d) => d.id === districtId);
-    const ward = dist?.wards.find((w) => w.id === wardId);
+    const ward = dist?.wards.find((w) => w.id === newWardId);
     if (dist) setResolvedDistrict(dist.name);
     if (ward) {
       setResolvedWard(ward.name);
-      setLat(ward.lat);
-      setLng(ward.lng);
+      const coords = resolveNonOverlappingCoords(
+        ward.lat,
+        ward.lng,
+        ward.lat,
+        ward.lng,
+        existingIssues,
+        existingIssues.length + 1,
+      );
+      setLat(coords.lat);
+      setLng(coords.lng);
     }
-    setVerified(false);
-  }, [districtId, wardId]);
+  };
+
+  const handleLandmarkChange = (value: string) => {
+    setLandmark(value);
+    if (!wardId && value.trim().length >= 3) {
+      const matched = normalizeWardAndDistrict({ districtId, landmark: value });
+      setCoordSource("manual");
+      setResolvedDistrict(matched.districtName);
+      setResolvedWard(matched.wardName);
+      const coords = resolveNonOverlappingCoords(
+        matched.wardLat,
+        matched.wardLng,
+        matched.wardLat,
+        matched.wardLng,
+        existingIssues,
+        existingIssues.length + 1,
+      );
+      setLat(coords.lat);
+      setLng(coords.lng);
+    }
+  };
 
   const handleGps = () => {
     setGpsLoading(true);
@@ -100,9 +194,10 @@ function Step1({ onNext }: { onNext: (d: Step1Data) => void }) {
     navigator.geolocation.getCurrentPosition(
       (pos) => {
         const { latitude, longitude } = pos.coords;
+        const { district, ward } = resolveDistrictFromLatLng(latitude, longitude);
+        setCoordSource("gps");
         setLat(latitude);
         setLng(longitude);
-        const { district, ward } = resolveDistrictFromLatLng(latitude, longitude);
         setDistrictId(district.id);
         setWardId(ward.id);
         setResolvedDistrict(district.name);
@@ -122,7 +217,26 @@ function Step1({ onNext }: { onNext: (d: Step1Data) => void }) {
   };
 
   const handleVerify = () => {
-    if (lat !== null && lng !== null) setVerified(true);
+    const loc = normalizeWardAndDistrict({
+      districtId,
+      districtName: resolvedDistrict,
+      wardId,
+      wardName: resolvedWard,
+      landmark,
+      lat: lat ?? undefined,
+      lng: lng ?? undefined,
+    });
+    const finalCoords =
+      coordSource === "gps" && isValidLatLng(lat, lng)
+        ? resolveNonOverlappingCoords(lat, lng, loc.wardLat, loc.wardLng, existingIssues, existingIssues.length + 1)
+        : resolveNonOverlappingCoords(lat, lng, loc.wardLat, loc.wardLng, existingIssues, existingIssues.length + 1);
+    setLat(finalCoords.lat);
+    setLng(finalCoords.lng);
+    setDistrictId(loc.districtId);
+    setWardId(loc.wardId);
+    setResolvedDistrict(loc.districtName);
+    setResolvedWard(loc.wardName);
+    setVerified(true);
   };
 
   return (
@@ -151,14 +265,14 @@ function Step1({ onNext }: { onNext: (d: Step1Data) => void }) {
         <p className="text-xs font-semibold text-slate-600 uppercase tracking-wide">Or Select Manually</p>
         <select
           value={districtId}
-          onChange={(e) => { setDistrictId(e.target.value); setWardId(""); }}
+          onChange={(e) => handleDistrictChange(e.target.value)}
           className="w-full appearance-none bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500"
         >
           {KARNATAKA_DISTRICTS.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
         </select>
         <select
           value={wardId}
-          onChange={(e) => setWardId(e.target.value)}
+          onChange={(e) => handleWardChange(e.target.value)}
           className="w-full appearance-none bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500"
         >
           <option value="">Select Ward</option>
@@ -172,7 +286,7 @@ function Step1({ onNext }: { onNext: (d: Step1Data) => void }) {
         <input
           type="text"
           value={landmark}
-          onChange={(e) => setLandmark(e.target.value)}
+          onChange={(e) => handleLandmarkChange(e.target.value)}
           placeholder="e.g., Near Kuvempunagar Bus Stand"
           className="w-full px-3.5 py-2.5 bg-white border border-slate-200 rounded-xl text-sm placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500"
         />
@@ -182,12 +296,12 @@ function Step1({ onNext }: { onNext: (d: Step1Data) => void }) {
       <div className="relative bg-slate-100 rounded-2xl overflow-hidden h-28 border border-slate-200 flex items-center justify-center">
         <div className="text-center space-y-1">
           <MapPinIcon size={20} className="text-red-500 mx-auto" />
-          {lat && lng ? (
+          {lat !== null && lng !== null ? (
             <p className="text-xs font-mono text-slate-600">{lat.toFixed(4)}°N, {lng.toFixed(4)}°E</p>
           ) : (
             <p className="text-xs text-slate-400">Waiting for location…</p>
           )}
-          <p className="text-xs text-slate-500">{resolvedDistrict} — {resolvedWard}</p>
+          <p className="text-xs text-slate-500">{resolvedDistrict} — {resolvedWard || "Auto-resolving ward"}</p>
         </div>
       </div>
 
@@ -195,7 +309,7 @@ function Step1({ onNext }: { onNext: (d: Step1Data) => void }) {
       {!verified ? (
         <button
           type="button"
-          disabled={!lat || !lng || !wardId}
+          disabled={(!lat || !lng) && !landmark.trim() && !districtId}
           onClick={handleVerify}
           className="w-full flex items-center justify-center gap-2 py-2.5 bg-slate-800 text-white rounded-xl font-semibold text-sm hover:bg-slate-700 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
         >
@@ -222,7 +336,16 @@ function Step1({ onNext }: { onNext: (d: Step1Data) => void }) {
       <button
         type="button"
         disabled={!verified}
-        onClick={() => onNext({ lat: lat!, lng: lng!, districtId, districtName: resolvedDistrict, wardName: resolvedWard, landmark })}
+        onClick={() => onNext({
+          lat: lat!,
+          lng: lng!,
+          districtId,
+          districtName: resolvedDistrict,
+          wardId,
+          wardName: resolvedWard,
+          landmark,
+          coordSource,
+        })}
         className="w-full flex items-center justify-center gap-2 py-3 bg-emerald-600 text-white rounded-xl font-semibold text-sm hover:bg-emerald-700 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
       >
         Continue <ChevronRight size={16} />
@@ -307,7 +430,7 @@ function Step2({ onNext, onBack }: { onNext: (d: Step2Data) => void; onBack: () 
         </div>
         {severity && (
           <p className="text-xs text-emerald-600 font-semibold mt-2">
-            🏅 Earn up to <strong>{SEVERITY_POINTS[severity]} civic points</strong> upon resolution
+            🏅 Earn <strong>+50 civic points</strong> on submit and <strong>+40 pts</strong> when verifying the fix
           </p>
         )}
       </div>
@@ -332,10 +455,16 @@ interface Step3Props {
   onBack: () => void;
   onSubmit: (title: string, description: string, imgUrl: string) => void;
   onCategoryDetected?: (cat: IssueCategory) => void;
+  existingIssues: MapPinType[];
+  dismissedDuplicates: boolean;
+  onDismissDuplicates: () => void;
+  onHypeExisting?: (issue: MapPinType) => void;
+  onOpenExisting?: (issue: MapPinType) => void;
   category: IssueCategory;
   severity: IssueSeverity;
   lat: number;
   lng: number;
+  landmark: string;
   wardName: string;
   districtName: string;
 }
@@ -363,7 +492,23 @@ declare global {
   }
 }
 
-function Step3({ onBack, onSubmit, onCategoryDetected, category, severity, lat, lng, wardName, districtName }: Step3Props) {
+function Step3({
+  onBack,
+  onSubmit,
+  onCategoryDetected,
+  existingIssues,
+  dismissedDuplicates,
+  onDismissDuplicates,
+  onHypeExisting,
+  onOpenExisting,
+  category,
+  severity,
+  lat,
+  lng,
+  landmark,
+  wardName,
+  districtName,
+}: Step3Props) {
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [preview, setPreview] = useState<string | null>(null);
@@ -375,11 +520,36 @@ function Step3({ onBack, onSubmit, onCategoryDetected, category, severity, lat, 
   const [dismissedDetection, setDismissedDetection] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
+  const descriptionRef = useRef(description);
+  descriptionRef.current = description;
+  const categoryRef = useRef(category);
+  categoryRef.current = category;
+  const onCategoryDetectedRef = useRef(onCategoryDetected);
+  onCategoryDetectedRef.current = onCategoryDetected;
 
   useEffect(() => {
     const supported = !!(window.SpeechRecognition || window.webkitSpeechRecognition);
     setSpeechSupported(supported);
   }, []);
+
+  const liveMatches = useMemo(
+    () =>
+      findSimilarIssues(
+        {
+          title,
+          description,
+          category,
+          wardName,
+          landmark,
+          districtName,
+          lat,
+          lng,
+        },
+        existingIssues,
+        { radiusMetres: 300, maxResults: 2 },
+      ),
+    [title, description, category, wardName, landmark, districtName, lat, lng, existingIssues],
+  );
 
   const handleCapture = () => {
     setPreview("https://images.unsplash.com/photo-1515162305285-0293e4767cc2?w=600&q=80");
@@ -401,16 +571,17 @@ function Step3({ onBack, onSubmit, onCategoryDetected, category, severity, lat, 
       const transcript = Array.from(e.results)
         .map((r) => r[0].transcript)
         .join(" ");
-      setDescription((prev) => {
-        const newDescription = prev ? prev + " " + transcript : transcript;
-        const detected = detectCategoryFromText(newDescription);
-        if (detected && detected !== category) {
-          setDetectedCategory(detected);
-          setDismissedDetection(false);
-        }
-        onCategoryDetected?.(detected ?? category);
-        return newDescription;
-      });
+      const newDescription = descriptionRef.current
+        ? `${descriptionRef.current} ${transcript}`
+        : transcript;
+      descriptionRef.current = newDescription;
+      setDescription(newDescription);
+      const detected = detectCategoryFromText(newDescription);
+      if (detected && detected !== categoryRef.current) {
+        setDetectedCategory(detected);
+        setDismissedDetection(false);
+        onCategoryDetectedRef.current?.(detected);
+      }
     };
     rec.onerror = () => { setRecording(false); };
     rec.onend = () => { setRecording(false); };
@@ -433,7 +604,7 @@ function Step3({ onBack, onSubmit, onCategoryDetected, category, severity, lat, 
         description,
         preview || ""
       );
-    }, 1400);
+    }, 500);
   };
 
   const stamp = `${lat.toFixed(4)}°N, ${lng.toFixed(4)}°E`;
@@ -592,6 +763,88 @@ function Step3({ onBack, onSubmit, onCategoryDetected, category, severity, lat, 
         </div>
       </div>
 
+      {/* Real-time Duplicate Detection Preview Card right above Submit */}
+      <AnimatePresence>
+        {liveMatches.length > 0 && !dismissedDuplicates && (
+          <motion.div
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -4 }}
+            className="rounded-xl border-2 border-amber-300 bg-gradient-to-br from-amber-50 to-sky-50 p-3 space-y-2"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                <AlertCircle size={14} className="text-amber-600 flex-shrink-0" />
+                <p className="text-xs font-extrabold text-amber-900">
+                  Similar Issue Already Reported Nearby
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={onDismissDuplicates}
+                className="text-amber-500 hover:text-amber-700 text-xs font-semibold"
+                aria-label="Dismiss duplicate notice"
+              >
+                <X size={13} />
+              </button>
+            </div>
+            <div className="space-y-1.5">
+              {liveMatches.map(({ issue, matchReason }) => {
+                const statusCfg = STATUS_CONFIG[issue.status];
+                return (
+                  <div
+                    key={issue.id}
+                    className="bg-white/90 border border-amber-200 rounded-lg p-2.5 space-y-1.5"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold text-slate-900 leading-snug">
+                          {issue.title}
+                        </p>
+                        <p className="text-[11px] text-slate-500 truncate mt-0.5">
+                          {issue.ticketId} · Reported by <strong>{issue.reportedBy}</strong> · 📍 {issue.landmark}
+                        </p>
+                      </div>
+                      <span
+                        className="px-2 py-0.5 rounded-full text-[10px] font-bold flex-shrink-0"
+                        style={{ color: statusCfg.color, background: statusCfg.bg }}
+                      >
+                        {statusCfg.label}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <span className="text-[10px] font-medium text-sky-700 bg-sky-50 border border-sky-200 px-2 py-0.5 rounded-full">
+                        {matchReason}
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        {onHypeExisting && (
+                          <button
+                            type="button"
+                            onClick={() => onHypeExisting(issue)}
+                            className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold flex items-center gap-1 transition-colors"
+                          >
+                            <Flame size={11} /> Hype ({issue.confirmations})
+                          </button>
+                        )}
+                        {onOpenExisting && (
+                          <button
+                            type="button"
+                            onClick={() => onOpenExisting(issue)}
+                            className="px-2 py-1 rounded-lg bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-[11px] font-semibold transition-colors"
+                          >
+                            Open Card
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
       <div className="flex gap-2">
         <button type="button" onClick={onBack} className="flex items-center gap-1 px-4 py-2.5 bg-white border border-slate-200 text-slate-600 rounded-xl text-sm font-semibold hover:bg-slate-50">
           <ChevronLeft size={15} /> Back
@@ -651,44 +904,114 @@ function TicketReceipt({ ticketId, wardName, districtName, onClose }: {
 }
 
 // ── Main Drawer ────────────────────────────────────────────────────────────────
-export default function ReportDrawer({ existingIssues, onClose, onSubmit, onConfirm }: Props) {
+export default function ReportDrawer({ existingIssues, onClose, onSubmit, onConfirm, onOpenExisting }: Props) {
+  const { user } = useSession();
   const [step, setStep] = useState(1);
   const [locationData, setLocationData] = useState<Step1Data | null>(null);
   const [categoryData, setCategoryData] = useState<Step2Data | null>(null);
   const [submitted, setSubmitted] = useState(false);
   const [ticketId] = useState(`#NGR-${Math.floor(8900 + Math.random() * 99)}`);
   const [dismissedDuplicates, setDismissedDuplicates] = useState(false);
+  // Full duplicate intercept on submit
+  const [pendingSubmitArgs, setPendingSubmitArgs] = useState<{
+    title: string;
+    description: string;
+    imgUrl: string;
+    matches: SimilarIssueMatch[];
+  } | null>(null);
 
-  // Smart duplicate detection: runs after Step 2 when we know location + category
+  // Top-level duplicate detection on location + category (steps 2+)
   const duplicates = locationData && categoryData
-    ? findNearbyDuplicates(locationData.lat, locationData.lng, categoryData.category, existingIssues, 600, 3)
+    ? findSimilarIssues(
+        {
+          category: categoryData.category,
+          wardName: locationData.wardName,
+          landmark: locationData.landmark,
+          districtName: locationData.districtName,
+          lat: locationData.lat,
+          lng: locationData.lng,
+        },
+        existingIssues,
+        { radiusMetres: 300, maxResults: 3 },
+      )
     : [];
-  const showDuplicateBanner = duplicates.length > 0 && step >= 2 && !submitted && !dismissedDuplicates;
+  const showDuplicateBanner = duplicates.length > 0 && step === 2 && !submitted && !dismissedDuplicates;
 
   const handleFinalSubmit = (title: string, description: string, imgUrl: string) => {
     if (!locationData || !categoryData) return;
+
+    // Smart duplicate intercept on submit
+    const submitDups = findSimilarIssues(
+      {
+        title,
+        description,
+        category: categoryData.category,
+        wardName: locationData.wardName,
+        landmark: locationData.landmark,
+        districtName: locationData.districtName,
+        lat: locationData.lat,
+        lng: locationData.lng,
+      },
+      existingIssues,
+      { radiusMetres: 300, maxResults: 3 },
+    );
+    if (submitDups.length > 0 && !dismissedDuplicates) {
+      setPendingSubmitArgs({ title, description, imgUrl, matches: submitDups });
+      return;
+    }
+
+    doSubmit(title, description, imgUrl);
+  };
+
+  const doSubmit = (title: string, description: string, imgUrl: string) => {
+    if (!locationData || !categoryData) return;
+    const loc = normalizeWardAndDistrict({
+      districtId: locationData.districtId,
+      districtName: locationData.districtName,
+      wardId: locationData.wardId,
+      wardName: locationData.wardName,
+      landmark: locationData.landmark,
+      lat: locationData.lat,
+      lng: locationData.lng,
+    });
+    const coords = resolveNonOverlappingCoords(
+      locationData.lat,
+      locationData.lng,
+      loc.wardLat,
+      loc.wardLng,
+      existingIssues,
+      existingIssues.length + 1,
+    );
+    const reporter = user?.name ?? "Ramesh K.";
+    const nowIso = new Date().toISOString();
     const newIssue: MapPinType = {
-      id: Date.now().toString(),
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       ticketId,
       category: categoryData.category,
+      categoryIcon: CATEGORY_ICON_META[categoryData.category].icon,
       title,
       rootCause: categoryData.rootCause,
-      landmark: locationData.landmark || locationData.wardName,
+      landmark: locationData.landmark.trim() || loc.wardName,
       severity: categoryData.severity,
       status: "submitted",
       confirmations: 0,
-      reportedBy: "Ramesh K.",
-      reportedAt: new Date().toISOString(),
+      reportedBy: reporter,
+      reportedByMobile: user?.mobile,
+      reporterId: user?.mobile ? `cit_${user.mobile}` : undefined,
+      reporterPhone: user?.mobile,
+      reportedAt: nowIso,
       description,
-      x: 300 + Math.random() * 100,
-      y: 200 + Math.random() * 100,
-      lat: locationData.lat,
-      lng: locationData.lng,
-      districtId: locationData.districtId,
-      districtName: locationData.districtName,
-      wardName: locationData.wardName,
+      x: Math.max(120, Math.min(680, Math.round(400 + (coords.lng - loc.wardLng) * 18000))),
+      y: Math.max(80, Math.min(520, Math.round(300 - (coords.lat - loc.wardLat) * 18000))),
+      lat: coords.lat,
+      lng: coords.lng,
+      districtId: loc.districtId,
+      districtName: loc.districtName,
+      wardName: loc.wardName,
+      ward: loc.wardName,
       beforeImage: imgUrl,
       isMine: true,
+      history: [{ at: nowIso, by: reporter, role: "citizen", action: "Issue reported" }],
     };
     onSubmit(newIssue);
     setSubmitted(true);
@@ -724,6 +1047,157 @@ export default function ReportDrawer({ existingIssues, onClose, onSubmit, onConf
           </div>
         </div>
 
+        {/* Duplicate Found Pop-Up Modal — intercepts submission when matching open report exists */}
+        <AnimatePresence>
+          {pendingSubmitArgs && locationData && categoryData && (
+            <motion.div
+              className="fixed inset-0 z-[9500] flex items-center justify-center p-4 bg-black/55 backdrop-blur-sm"
+              initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+            >
+              <motion.div
+                className="bg-white rounded-2xl shadow-2xl border border-amber-200 w-full max-w-md max-h-[88vh] flex flex-col overflow-hidden"
+                initial={{ opacity: 0, scale: 0.94, y: 14 }}
+                animate={{ opacity: 1, scale: 1, y: 0 }}
+                exit={{ opacity: 0, scale: 0.94, y: 14 }}
+                transition={{ type: "spring", stiffness: 320, damping: 26 }}
+              >
+                <div className="flex items-center gap-3 px-5 py-4 bg-gradient-to-r from-amber-600 to-orange-600 text-white flex-shrink-0">
+                  <div className="w-9 h-9 rounded-xl bg-white/15 flex items-center justify-center flex-shrink-0">
+                    <Flame size={18} />
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <p className="font-bold text-base leading-tight">Duplicate Found — Already Reported!</p>
+                    <p className="text-xs text-amber-100 mt-0.5">
+                      Hype the existing report instead of creating a duplicate ticket
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setPendingSubmitArgs(null)}
+                    className="w-8 h-8 rounded-full bg-white/15 flex items-center justify-center hover:bg-white/25"
+                    aria-label="Close duplicate modal"
+                  >
+                    <X size={15} />
+                  </button>
+                </div>
+
+                <div className="flex-1 overflow-y-auto p-4 space-y-3">
+                  {pendingSubmitArgs.matches.map(({ issue, distanceM, matchReason }) => {
+                    const tier = getConfirmationTier(issue.confirmations);
+                    const catCfg = CATEGORY_CONFIG[issue.category];
+                    const statusCfg = STATUS_CONFIG[issue.status];
+                    return (
+                      <div key={issue.id} className="bg-amber-50/80 border-2 border-amber-300 rounded-2xl p-3.5 space-y-3">
+                        {/* Photo + Core Metadata */}
+                        <div className="flex items-start gap-3">
+                          {issue.beforeImage ? (
+                            <img
+                              src={issue.beforeImage}
+                              alt={issue.title}
+                              className="w-20 h-20 rounded-xl object-cover border border-amber-200 flex-shrink-0"
+                            />
+                          ) : (
+                            <div className="w-20 h-20 rounded-xl bg-amber-100 border border-amber-200 flex items-center justify-center text-amber-500 flex-shrink-0">
+                              <Camera size={20} />
+                            </div>
+                          )}
+                          <div className="min-w-0 flex-1 space-y-1">
+                            <div className="flex items-center justify-between gap-1.5 flex-wrap">
+                              <span className="text-[11px] font-mono font-bold text-slate-600 bg-white px-2 py-0.5 rounded-md border border-slate-200">
+                                {issue.ticketId}
+                              </span>
+                              <span
+                                className="px-2 py-0.5 rounded-full text-[11px] font-bold"
+                                style={{ color: statusCfg.color, background: statusCfg.bg }}
+                              >
+                                {statusCfg.label}
+                              </span>
+                            </div>
+                            <p className="text-sm font-black text-slate-900 leading-snug">{issue.title}</p>
+                            <p className="text-xs text-slate-600">
+                              📍 {issue.landmark}
+                              {distanceM !== undefined ? ` · ${Math.round(distanceM)}m away` : ""}
+                            </p>
+                          </div>
+                        </div>
+
+                        {/* Category, Reporter & Hype Count Badges */}
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span
+                            className="px-2 py-0.5 rounded-full text-[11px] font-bold"
+                            style={{ color: catCfg.color, background: catCfg.bg }}
+                          >
+                            {catCfg.label}
+                          </span>
+                          <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-white border border-slate-200 text-slate-700">
+                            Reported by <strong>{issue.reportedBy}</strong>
+                          </span>
+                          <span
+                            className="px-2 py-0.5 rounded-full text-[11px] font-bold"
+                            style={{ background: tier.bg, color: tier.color }}
+                          >
+                            🔥 {issue.confirmations} Hype / Supports
+                          </span>
+                        </div>
+
+                        <p className="text-[11px] text-sky-800 bg-sky-50 border border-sky-200 rounded-lg px-2.5 py-1.5 font-medium">
+                          Match signal: {matchReason}
+                        </p>
+
+                        {/* Primary Actions */}
+                        <div className="space-y-2">
+                          {onConfirm && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onConfirm(issue.id, issue);
+                                setPendingSubmitArgs(null);
+                                onClose();
+                              }}
+                              className="w-full py-3 bg-gradient-to-r from-emerald-600 to-emerald-500 text-white rounded-xl text-sm font-bold hover:from-emerald-700 hover:to-emerald-600 transition-all shadow-md shadow-emerald-200 flex items-center justify-center gap-2"
+                            >
+                              🔥 Hype / Upvote Existing Report (+5 Civic Pts)
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setPendingSubmitArgs(null);
+                              if (onOpenExisting) {
+                                onOpenExisting(issue);
+                              } else {
+                                onClose();
+                              }
+                            }}
+                            className="w-full py-2.5 bg-blue-50 border border-blue-200 text-blue-700 rounded-xl text-xs font-bold hover:bg-blue-100 transition-colors flex items-center justify-center gap-1.5"
+                          >
+                            <MessageSquare size={14} /> Open Card &amp; Add Comment
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+
+                  {/* Secondary bypass link at bottom */}
+                  <div className="pt-1 text-center">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDismissedDuplicates(true);
+                        doSubmit(pendingSubmitArgs.title, pendingSubmitArgs.description, pendingSubmitArgs.imgUrl);
+                        setPendingSubmitArgs(null);
+                      }}
+                      className="text-xs text-slate-500 hover:text-slate-800 underline underline-offset-2 font-medium py-1.5 transition-colors"
+                    >
+                      Submit as Separate Issue Anyway
+                    </button>
+                  </div>
+                </div>
+              </motion.div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
         {/* Smart duplicate cluster panel */}
         {showDuplicateBanner && (
           <div className="border-b border-amber-200 bg-amber-50 px-4 py-3 space-y-2">
@@ -731,7 +1205,7 @@ export default function ReportDrawer({ existingIssues, onClose, onSubmit, onConf
               <div className="flex items-center gap-1.5">
                 <Users size={13} className="text-amber-600 flex-shrink-0" />
                 <p className="text-xs font-bold text-amber-800">
-                  {duplicates.length} nearby {categoryData?.category} report{duplicates.length > 1 ? "s" : ""} found
+                  {duplicates.length} similar {categoryData?.category} report{duplicates.length > 1 ? "s" : ""} found nearby
                 </p>
               </div>
               <button
@@ -748,7 +1222,10 @@ export default function ReportDrawer({ existingIssues, onClose, onSubmit, onConf
                   <div key={issue.id} className="flex items-center justify-between bg-white rounded-lg px-2.5 py-2 border border-amber-200">
                     <div className="min-w-0">
                       <p className="text-xs font-semibold text-slate-800 truncate">{issue.title}</p>
-                      <p className="text-xs text-slate-500">{distanceM} m away · {issue.ticketId}</p>
+                      <p className="text-xs text-slate-500">
+                        {distanceM !== undefined ? `${Math.round(distanceM)} m away · ` : ""}
+                        {issue.ticketId} · by {issue.reportedBy}
+                      </p>
                     </div>
                     <div className="flex items-center gap-2 flex-shrink-0 ml-2">
                       <span
@@ -763,10 +1240,10 @@ export default function ReportDrawer({ existingIssues, onClose, onSubmit, onConf
                       {onConfirm && (
                         <button
                           type="button"
-                          onClick={() => { onConfirm(issue.id); onClose(); }}
+                          onClick={() => { onConfirm(issue.id, issue); onClose(); }}
                           className="px-2 py-1 rounded-full bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 transition-colors whitespace-nowrap"
                         >
-                          Confirm This Instead
+                          🔥 Hype Instead
                         </button>
                       )}
                     </div>
@@ -775,7 +1252,7 @@ export default function ReportDrawer({ existingIssues, onClose, onSubmit, onConf
               })}
             </div>
             <p className="text-xs text-amber-700">
-              <strong>Confirm an existing report</strong> to boost its priority, or dismiss to file a distinct new issue.
+              <strong>Hype an existing report</strong> to boost its priority, or dismiss to file a distinct new issue.
             </p>
           </div>
         )}
@@ -793,7 +1270,12 @@ export default function ReportDrawer({ existingIssues, onClose, onSubmit, onConf
             <AnimatePresence mode="wait">
               {step === 1 && (
                 <motion.div key="s1" initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -20 }}>
-                  <Step1 onNext={(d) => { setLocationData(d); setStep(2); }} />
+                  <Step1
+                    existingIssues={existingIssues}
+                    defaultDistrictId={user?.districtId}
+                    defaultWardId={user?.wardId}
+                    onNext={(d) => { setLocationData(d); setStep(2); }}
+                  />
                 </motion.div>
               )}
               {step === 2 && (
@@ -810,10 +1292,27 @@ export default function ReportDrawer({ existingIssues, onClose, onSubmit, onConf
                     onBack={() => setStep(2)}
                     onSubmit={handleFinalSubmit}
                     onCategoryDetected={(cat) => setCategoryData((prev) => prev ? { ...prev, category: cat } : prev)}
+                    existingIssues={existingIssues}
+                    dismissedDuplicates={dismissedDuplicates}
+                    onDismissDuplicates={() => setDismissedDuplicates(true)}
+                    onHypeExisting={(iss) => {
+                      if (onConfirm) {
+                        onConfirm(iss.id, iss);
+                        onClose();
+                      }
+                    }}
+                    onOpenExisting={(iss) => {
+                      if (onOpenExisting) {
+                        onOpenExisting(iss);
+                      } else {
+                        onClose();
+                      }
+                    }}
                     category={categoryData.category}
                     severity={categoryData.severity}
                     lat={locationData.lat}
                     lng={locationData.lng}
+                    landmark={locationData.landmark}
                     wardName={locationData.wardName}
                     districtName={locationData.districtName}
                   />

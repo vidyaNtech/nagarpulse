@@ -1,17 +1,23 @@
 "use client";
-import { useState, useRef } from "react";
+import { useState, useRef, useMemo } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { X, ThumbsUp, Eye, AlertTriangle, Car, Zap, Trash2, Droplets, Building2 } from "lucide-react";
-import { MapPin as MapPinType, IssueStatus } from "@/lib/mockData";
+import { MapPin as MapPinType } from "@/lib/mockData";
 import { STATUS_CONFIG, CATEGORY_CONFIG, SEVERITY_CONFIG } from "@/lib/categoryConfig";
+import { useIssues } from "@/lib/issueStore";
+import { useSession } from "@/lib/session";
+import { filterIssues, DEFAULT_FILTERS } from "@/lib/issueFilters";
 
 interface Props {
-  issues: MapPinType[];
-  filter: string;
-  onFilterChange: (f: string) => void;
-  onPinClick: (issue: MapPinType) => void;
-  selectedPin: MapPinType | null;
-  onClosePin: () => void;
+  issues?: MapPinType[];
+  filter?: string;
+  categoryFilter?: string;
+  wardFilter?: string;
+  onFilterChange?: (f: string) => void;
+  onPinClick?: (issue: MapPinType) => void;
+  selectedPin?: MapPinType | null;
+  onClosePin?: () => void;
+  highlightedIssueId?: string | null;
 }
 
 const FILTERS = [
@@ -36,14 +42,25 @@ function PinIcon({ category }: { category: MapPinType["category"] }) {
   return <>{icons[category]}</>;
 }
 
-function getFilteredIssues(issues: MapPinType[], filter: string) {
-  switch (filter) {
-    case "critical": return issues.filter((i) => i.severity === "critical" || i.severity === "high");
-    case "work_in_progress": return issues.filter((i) => i.status === "work_in_progress" || i.status === "pending_approval");
-    case "resolved": return issues.filter((i) => i.status === "resolved");
-    case "mine": return issues.filter((i) => i.isMine);
-    default: return issues;
-  }
+function getFilteredIssues(
+  issues: MapPinType[],
+  filter: string,
+  activeHighlightId: string | null,
+  categoryFilter?: string,
+  wardFilter?: string,
+  currentUserPhone?: string,
+  currentUserId?: string,
+) {
+  return filterIssues(
+    issues,
+    {
+      ...DEFAULT_FILTERS,
+      status: filter || "all",
+      category: categoryFilter ?? "",
+      ward: wardFilter ?? "",
+    },
+    { keepIssueId: activeHighlightId, currentUserPhone, currentUserId },
+  );
 }
 
 // SVG Ward 24 street topology (realistic Kuvempunagar geometry)
@@ -133,9 +150,57 @@ function WardSVGBase() {
   );
 }
 
-export default function WardMap({ issues, filter, onFilterChange, onPinClick, selectedPin, onClosePin }: Props) {
+export default function WardMap({
+  issues: propIssues,
+  filter: propFilter,
+  categoryFilter,
+  wardFilter,
+  onFilterChange,
+  onPinClick,
+  selectedPin: propSelectedPin,
+  onClosePin,
+  highlightedIssueId,
+}: Props) {
+  const { user } = useSession();
+  const currentUserPhone = user?.mobile;
+  const currentUserId = user?.mobile ? `cit_${user.mobile}` : undefined;
+  const { issues: storeIssues, lastSubmittedIssueId } = useIssues();
+  const [internalFilter, setInternalFilter] = useState("all");
+  const [internalSelected, setInternalSelected] = useState<MapPinType | null>(null);
+
+  const liveIssues = propIssues ?? storeIssues;
+  const activeFilter = propFilter ?? internalFilter;
+  const handleFilterChange = onFilterChange ?? setInternalFilter;
+  const activeSelectedPin = propSelectedPin !== undefined ? propSelectedPin : internalSelected;
+  const handleClosePin = onClosePin ?? (() => setInternalSelected(null));
+  const handlePinClick = (issue: MapPinType) => {
+    if (onPinClick) onPinClick(issue);
+    else setInternalSelected(issue);
+  };
+  const activeHighlightId = highlightedIssueId ?? lastSubmittedIssueId;
+
   const svgRef = useRef<SVGSVGElement>(null);
-  const filtered = getFilteredIssues(issues, filter);
+  const filtered = useMemo(
+    () =>
+      getFilteredIssues(
+        liveIssues,
+        activeFilter,
+        activeHighlightId,
+        categoryFilter,
+        wardFilter,
+        currentUserPhone,
+        currentUserId,
+      ),
+    [
+      liveIssues,
+      activeFilter,
+      activeHighlightId,
+      categoryFilter,
+      wardFilter,
+      currentUserPhone,
+      currentUserId,
+    ],
+  );
 
   return (
     <div className="relative flex flex-col h-full min-h-[400px] bg-slate-100">
@@ -144,9 +209,9 @@ export default function WardMap({ issues, filter, onFilterChange, onPinClick, se
         {FILTERS.map((f) => (
           <button
             key={f.key}
-            onClick={() => onFilterChange(f.key)}
+            onClick={() => handleFilterChange(f.key)}
             className={`px-3 py-1.5 rounded-full text-xs font-semibold shadow-sm transition-all border ${
-              filter === f.key
+              activeFilter === f.key
                 ? "bg-[#0F172A] text-white border-transparent shadow-md"
                 : "bg-white/90 text-slate-700 border-slate-200 hover:bg-white"
             }`}
@@ -168,27 +233,28 @@ export default function WardMap({ issues, filter, onFilterChange, onPinClick, se
 
         {/* Issue pins */}
         {filtered.map((issue) => {
-          const statusCfg = STATUS_CONFIG[issue.status];
-          const catCfg = CATEGORY_CONFIG[issue.category];
-          const isSelected = selectedPin?.id === issue.id;
+          const statusCfg = STATUS_CONFIG[issue.status] ?? STATUS_CONFIG.submitted;
+          const catCfg = CATEGORY_CONFIG[issue.category] ?? CATEGORY_CONFIG.pothole;
+          const isSelected = activeSelectedPin?.id === issue.id;
+          const isHighlighted = activeHighlightId === issue.id;
+          const px = Number.isFinite(issue.x) ? issue.x : 400;
+          const py = Number.isFinite(issue.y) ? issue.y : 300;
 
           return (
             <g
               key={issue.id}
-              transform={`translate(${issue.x},${issue.y})`}
-              onClick={() => onPinClick(issue)}
+              transform={`translate(${px},${py})`}
+              onClick={() => handlePinClick(issue)}
               className="cursor-pointer"
               role="button"
               aria-label={`${issue.title} — ${statusCfg.label}`}
             >
-              {/* Pulse ring for critical */}
-              {(issue.severity === "critical" || issue.severity === "high") && (
-                <>
-                  <circle r="20" fill={statusCfg.ring} opacity="0.1">
-                    <animate attributeName="r" from="14" to="26" dur="2s" repeatCount="indefinite" />
-                    <animate attributeName="opacity" from="0.3" to="0" dur="2s" repeatCount="indefinite" />
-                  </circle>
-                </>
+              {/* Pulse ring for newly submitted, critical, or high severity */}
+              {(isHighlighted || issue.severity === "critical" || issue.severity === "high") && (
+                <circle r={isHighlighted ? 24 : 20} fill={isHighlighted ? "#10b981" : statusCfg.ring} opacity="0.15">
+                  <animate attributeName="r" from="14" to={isHighlighted ? "32" : "26"} dur={isHighlighted ? "1.3s" : "2s"} repeatCount="indefinite" />
+                  <animate attributeName="opacity" from={isHighlighted ? "0.5" : "0.3"} to="0" dur={isHighlighted ? "1.3s" : "2s"} repeatCount="indefinite" />
+                </circle>
               )}
               {/* Outer ring */}
               <circle
@@ -230,7 +296,7 @@ export default function WardMap({ issues, filter, onFilterChange, onPinClick, se
 
       {/* Map Pin Preview Card */}
       <AnimatePresence>
-        {selectedPin && (
+        {activeSelectedPin && (
           <motion.div
             initial={{ opacity: 0, y: 20, scale: 0.95 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
@@ -241,7 +307,7 @@ export default function WardMap({ issues, filter, onFilterChange, onPinClick, se
             {/* Photo */}
             <div className="relative h-32 bg-slate-200">
               <img
-                src={selectedPin.beforeImage}
+                src={activeSelectedPin.beforeImage}
                 alt="Issue photo"
                 className="w-full h-full object-cover"
                 onError={(e) => {
@@ -250,10 +316,10 @@ export default function WardMap({ issues, filter, onFilterChange, onPinClick, se
               />
               <div className="absolute inset-0 bg-gradient-to-t from-black/50 to-transparent" />
               <div className="absolute bottom-2 left-3 right-10">
-                <span className="text-white text-xs font-mono font-semibold">{selectedPin.ticketId}</span>
+                <span className="text-white text-xs font-mono font-semibold">{activeSelectedPin.ticketId}</span>
               </div>
               <button
-                onClick={onClosePin}
+                onClick={handleClosePin}
                 className="absolute top-2 right-2 w-6 h-6 rounded-full bg-black/40 flex items-center justify-center text-white hover:bg-black/60 transition-colors"
               >
                 <X size={12} />
@@ -266,45 +332,45 @@ export default function WardMap({ issues, filter, onFilterChange, onPinClick, se
                 <span
                   className="flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold"
                   style={{
-                    color: CATEGORY_CONFIG[selectedPin.category].color,
-                    background: CATEGORY_CONFIG[selectedPin.category].bg,
+                    color: CATEGORY_CONFIG[activeSelectedPin.category].color,
+                    background: CATEGORY_CONFIG[activeSelectedPin.category].bg,
                   }}
                 >
-                  <PinIcon category={selectedPin.category} />
-                  {CATEGORY_CONFIG[selectedPin.category].label}
+                  <PinIcon category={activeSelectedPin.category} />
+                  {CATEGORY_CONFIG[activeSelectedPin.category].label}
                 </span>
                 <span
                   className="px-2 py-0.5 rounded-full text-xs font-semibold"
                   style={{
-                    color: SEVERITY_CONFIG[selectedPin.severity].color,
-                    background: SEVERITY_CONFIG[selectedPin.severity].bg,
+                    color: SEVERITY_CONFIG[activeSelectedPin.severity].color,
+                    background: SEVERITY_CONFIG[activeSelectedPin.severity].bg,
                   }}
                 >
-                  {SEVERITY_CONFIG[selectedPin.severity].label}
+                  {SEVERITY_CONFIG[activeSelectedPin.severity].label}
                 </span>
               </div>
 
-              <p className="text-sm font-semibold text-slate-900 leading-tight">{selectedPin.title}</p>
-              <p className="text-xs text-slate-500">📍 {selectedPin.landmark}</p>
+              <p className="text-sm font-semibold text-slate-900 leading-tight">{activeSelectedPin.title}</p>
+              <p className="text-xs text-slate-500">📍 {activeSelectedPin.landmark}</p>
 
               {/* Status */}
               <div className="flex items-center justify-between">
                 <span
                   className="px-2.5 py-1 rounded-full text-xs font-bold"
                   style={{
-                    color: STATUS_CONFIG[selectedPin.status].color,
-                    background: STATUS_CONFIG[selectedPin.status].bg,
+                    color: STATUS_CONFIG[activeSelectedPin.status].color,
+                    background: STATUS_CONFIG[activeSelectedPin.status].bg,
                   }}
                 >
-                  {STATUS_CONFIG[selectedPin.status].label}
+                  {STATUS_CONFIG[activeSelectedPin.status].label}
                 </span>
                 <span className="text-xs text-slate-500 flex items-center gap-1">
-                  <ThumbsUp size={11} /> {selectedPin.confirmations} confirmations
+                  <ThumbsUp size={11} /> {activeSelectedPin.confirmations} confirmations
                 </span>
               </div>
 
               <button
-                onClick={() => onPinClick(selectedPin)}
+                onClick={() => handlePinClick(activeSelectedPin)}
                 className="w-full flex items-center justify-center gap-1.5 py-2 bg-slate-900 text-white rounded-xl text-xs font-semibold hover:bg-slate-800 transition-colors"
               >
                 <Eye size={13} /> View Details

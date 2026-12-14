@@ -139,3 +139,22 @@ body {
   50%      { opacity: 0.55; transform: scale(1.06); }
 }
 .at-risk-pulse { animation: attention-pulse 1.5s ease-in-out infinite; }
+
+/* ── Live new-marker pulse & pop on Leaflet map ──────────────────────────── */
+@keyframes npMarkerPulse {
+  0%   { transform: scale(0.7); opacity: 0.9; }
+  70%  { transform: scale(2.1); opacity: 0; }
+  100% { transform: scale(2.1); opacity: 0; }
+}
+@keyframes npMarkerPop {
+  0%   { transform: translateY(-10px) scale(0.75); }
+  60%  { transform: translateY(2px) scale(1.12); }
+  100% { transform: translateY(0) scale(1); }
+}
+.np-marker-pulse-ring {
+  animation: npMarkerPulse 1.5s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  transform-origin: center;
+}
+.np-marker-pop {
+  animation: npMarkerPop 0.45s cubic-bezier(0.22, 1, 0.36, 1) both;
+}

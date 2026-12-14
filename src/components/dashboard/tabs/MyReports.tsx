@@ -1,13 +1,18 @@
 "use client";
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { motion } from "framer-motion";
-import { Check, Eye, Volume2 } from "lucide-react";
+import { Check, Eye, Volume2, RotateCcw } from "lucide-react";
 import { MapPin as MapPinType, STATUS_STAGES, IssueStatus } from "@/lib/mockData";
 import { STATUS_CONFIG, CATEGORY_CONFIG, SEVERITY_CONFIG } from "@/lib/categoryConfig";
+import { MapFilters, isFilterDirty, clearIssueFiltersKeepingCity } from "@/lib/issueFilters";
 import { speakStatus } from "@/lib/voiceUtils";
 
 interface Props {
   issues: MapPinType[];
+  totalMyCount?: number;
+  selectedIssueId?: string | null;
+  filters?: MapFilters;
+  onFiltersChange?: (f: MapFilters) => void;
   onViewResolved: (issue: MapPinType) => void;
   onPinFocus: (issue: MapPinType) => void;
 }
@@ -75,28 +80,70 @@ function WorkflowStepper({ status }: { status: IssueStatus }) {
   );
 }
 
-export default function MyReports({ issues, onViewResolved, onPinFocus }: Props) {
-  const [expanded, setExpanded] = useState<string | null>(issues[0]?.id ?? null);
+export default function MyReports({
+  issues,
+  totalMyCount,
+  selectedIssueId,
+  filters,
+  onFiltersChange,
+  onViewResolved,
+  onPinFocus,
+}: Props) {
+  const [expanded, setExpanded] = useState<string | null>(selectedIssueId ?? issues[0]?.id ?? null);
+
+  useEffect(() => {
+    if (selectedIssueId && issues.some((i) => i.id === selectedIssueId)) {
+      setExpanded(selectedIssueId);
+    }
+  }, [selectedIssueId, issues]);
+
+  const isDirty = filters ? isFilterDirty(filters) : false;
 
   if (issues.length === 0) {
     return (
-      <div className="p-8 text-center">
-        <p className="text-slate-400 text-sm">No reports yet.</p>
-        <p className="text-xs text-slate-400 mt-1">
-          Tap <strong>+ Report Civic Issue</strong> to get started.
+      <div className="p-8 text-center space-y-3">
+        <p className="text-slate-400 text-sm">
+          {totalMyCount && totalMyCount > 0
+            ? "No personal reports match the active city or filters."
+            : "No reports yet."}
         </p>
+        {isDirty && filters && onFiltersChange ? (
+          <button
+            type="button"
+            onClick={() => onFiltersChange(clearIssueFiltersKeepingCity(filters))}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-600 text-xs font-semibold rounded-lg transition-colors"
+          >
+            <RotateCcw size={12} /> Reset Filters
+          </button>
+        ) : (
+          <p className="text-xs text-slate-400 mt-1">
+            Tap <strong>+ Report Civic Issue</strong> to get started.
+          </p>
+        )}
       </div>
     );
   }
 
   return (
     <div className="p-3 space-y-3">
-      <p className="text-xs font-semibold text-slate-500 uppercase tracking-wide">
-        Your Submissions ({issues.length})
-      </p>
+      <div className="flex items-center justify-between">
+        <p className="text-xs font-semibold text-slate-500 uppercase tracking-wide">
+          Your Submissions ({issues.length}{totalMyCount !== undefined && totalMyCount !== issues.length ? ` of ${totalMyCount}` : ""})
+        </p>
+        {isDirty && filters && onFiltersChange && (
+          <button
+            type="button"
+            onClick={() => onFiltersChange(clearIssueFiltersKeepingCity(filters))}
+            className="text-xs text-slate-500 hover:text-slate-700 font-semibold flex items-center gap-1"
+          >
+            <RotateCcw size={10} /> Reset
+          </button>
+        )}
+      </div>
 
       {issues.map((issue, idx) => {
         const isExpanded = expanded === issue.id;
+        const isSelected = selectedIssueId === issue.id;
         const isReopenedCtx = issue.status === "reopened";
         const catCfg = CATEGORY_CONFIG[issue.category];
         const statusCfg = STATUS_CONFIG[issue.status];
@@ -107,8 +154,12 @@ export default function MyReports({ issues, onViewResolved, onPinFocus }: Props)
             key={issue.id}
             initial={{ opacity: 0, y: 10 }}
             animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: idx * 0.06 }}
-            className="bg-white border border-slate-200 rounded-xl overflow-hidden hover:border-slate-300 transition-all"
+            transition={{ delay: Math.min(idx * 0.06, 0.25) }}
+            className={`bg-white border rounded-xl overflow-hidden transition-all ${
+              isSelected
+                ? "border-emerald-500 ring-2 ring-emerald-400/50"
+                : "border-slate-200 hover:border-slate-300"
+            }`}
           >
             {/* Card header — always visible */}
             <button

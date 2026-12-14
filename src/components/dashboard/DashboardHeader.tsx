@@ -1,29 +1,80 @@
 "use client";
+import { useState, useRef, useEffect } from "react";
 import { useRouter } from "next/navigation";
-import { motion } from "framer-motion";
-import { MapPin, Plus, Bell, LogOut } from "lucide-react";
-import { CIVIC_SCORE } from "@/lib/mockData";
+import { motion, AnimatePresence } from "framer-motion";
+import { MapPin, Plus, Bell, LogOut, CheckCheck, ExternalLink } from "lucide-react";
+import { getCivicTierInfo } from "@/lib/civicScore";
 import { useSession } from "@/lib/session";
+import { useNotifications, CivicNotification } from "@/lib/notificationStore";
 
 interface Props {
   onReport: () => void;
   civicScore?: number;
+  onOpenIssue?: (issueId: string, actionRating?: boolean) => void;
 }
 
-export default function DashboardHeader({ onReport, civicScore: civicScoreProp }: Props) {
+function timeAgo(iso: string): string {
+  const diff = Date.now() - new Date(iso).getTime();
+  const m = Math.floor(diff / 60000);
+  if (m < 1) return "just now";
+  if (m < 60) return `${m}m ago`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return `${h}h ago`;
+  return `${Math.floor(h / 24)}d ago`;
+}
+
+function statusColor(status: string): string {
+  if (status === "resolved") return "text-emerald-600";
+  if (status === "proof_uploaded") return "text-cyan-600";
+  if (status === "work_in_progress") return "text-blue-600";
+  if (status === "assigned") return "text-violet-600";
+  if (status === "reopened") return "text-orange-600";
+  return "text-slate-600";
+}
+
+function statusIcon(status: string): string {
+  if (status === "resolved") return "✅";
+  if (status === "proof_uploaded") return "📸";
+  if (status === "work_in_progress") return "🔧";
+  if (status === "assigned") return "👷";
+  if (status === "reopened") return "↩";
+  if (status === "pending_approval") return "⏳";
+  return "🔔";
+}
+
+export default function DashboardHeader({ onReport, civicScore: civicScoreProp, onOpenIssue }: Props) {
   const { user, logout } = useSession();
   const router = useRouter();
+  const { forCitizen, unreadCount, markRead, markAllRead } = useNotifications();
 
-  const liveScore = civicScoreProp ?? CIVIC_SCORE.current;
+  const [bellOpen, setBellOpen] = useState(false);
+  const bellRef = useRef<HTMLDivElement>(null);
 
-  const pct = Math.min(
-    100,
-    Math.round(((liveScore - 1000) / (CIVIC_SCORE.nextMilestone - 1000)) * 100)
-  );
+  const mobile = user?.mobile ?? "9876543210";
+  const myNotifs = forCitizen(mobile);
+  const unread = unreadCount(mobile);
 
-  const handleLogout = () => {
-    logout();
-    router.replace("/");
+  // Close dropdown on outside click
+  useEffect(() => {
+    const handler = (e: MouseEvent) => {
+      if (bellRef.current && !bellRef.current.contains(e.target as Node)) {
+        setBellOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", handler);
+    return () => document.removeEventListener("mousedown", handler);
+  }, []);
+
+  const liveScore = civicScoreProp ?? 0;
+  const tierInfo = getCivicTierInfo(liveScore);
+  const pct = tierInfo.pct;
+
+  const handleLogout = () => { logout(); router.replace("/"); };
+
+  const handleNotifClick = (n: CivicNotification) => {
+    markRead(n.id);
+    setBellOpen(false);
+    if (onOpenIssue) onOpenIssue(n.issueId, n.actionRating);
   };
 
   return (
@@ -43,11 +94,9 @@ export default function DashboardHeader({ onReport, civicScore: civicScoreProp }
 
       {/* Ward Lock Badge */}
       <div className={`flex items-center gap-1.5 border rounded-full px-3 py-1.5 ml-1 ${
-        user?.role === "authority"
-          ? "bg-amber-500/10 border-amber-500/30"
-          : user?.role === "subordinate"
-          ? "bg-blue-500/10 border-blue-500/30"
-          : "bg-white/[0.08] border-white/[0.15]"
+        user?.role === "authority" ? "bg-amber-500/10 border-amber-500/30"
+        : user?.role === "subordinate" ? "bg-blue-500/10 border-blue-500/30"
+        : "bg-white/[0.08] border-white/[0.15]"
       }`}>
         <span className="relative flex h-2 w-2 flex-shrink-0">
           <span className={`animate-ping absolute inline-flex h-full w-full rounded-full opacity-75 ${
@@ -58,71 +107,147 @@ export default function DashboardHeader({ onReport, civicScore: civicScoreProp }
           }`} />
         </span>
         <MapPin size={12} className={
-          user?.role === "authority" ? "text-amber-400 flex-shrink-0" :
-          user?.role === "subordinate" ? "text-blue-400 flex-shrink-0" : "text-emerald-400 flex-shrink-0"
+          user?.role === "authority" ? "text-amber-400 flex-shrink-0"
+          : user?.role === "subordinate" ? "text-blue-400 flex-shrink-0"
+          : "text-emerald-400 flex-shrink-0"
         } />
         <span className="text-xs font-semibold text-white/90 whitespace-nowrap">
-          {user?.role === "authority" ? "🏛 Authority" :
-           user?.role === "subordinate" ? `🔧 ${user?.empId ?? "Field Officer"}` :
-           `${user?.wardName ?? "Ward 24 • Kuvempunagar"}, ${user?.districtName ?? "Mysuru"}`}
+          {user?.role === "authority" ? "🏛 Authority"
+           : user?.role === "subordinate" ? `🔧 ${user?.empId ?? "Field Officer"}`
+           : `${user?.wardName ?? "Ward 24"}, ${user?.districtName ?? "Mysuru"}`}
         </span>
       </div>
 
       <div className="flex-1" />
 
-      {/* Civic Score */}
-      <div className="hidden md:flex flex-col items-end gap-0.5 mr-2">
-        <div className="flex items-center gap-2">
-          <span className="text-xs font-bold text-amber-400 tabular-nums">
-            {liveScore.toLocaleString()} Pts
-          </span>
-          <span className="text-xs bg-amber-500/20 border border-amber-500/30 text-amber-300 font-semibold px-2 py-0.5 rounded-full whitespace-nowrap">
-            {CIVIC_SCORE.tier}
-          </span>        </div>
-        <div className="flex items-center gap-1.5">
-          <div className="w-28 h-1.5 bg-white/10 rounded-full overflow-hidden">
-            <motion.div
-              className="h-full bg-amber-400 rounded-full"
-              initial={{ width: 0 }}
-              animate={{ width: `${pct}%` }}
-              transition={{ duration: 1, delay: 0.3 }}
-            />
+      {/* Civic Score (citizen only) */}
+      {user?.role === "citizen" && (
+        <div className="hidden md:flex flex-col items-end gap-0.5 mr-2">
+          <div className="flex items-center gap-2">
+            <span className="text-xs font-bold text-amber-400 tabular-nums">{liveScore.toLocaleString()} Pts</span>
+            <span className="text-xs bg-amber-500/20 border border-amber-500/30 text-amber-300 font-semibold px-2 py-0.5 rounded-full whitespace-nowrap">
+              {tierInfo.tier}
+            </span>
           </div>
-          <span className="text-xs text-white/40 tabular-nums">{CIVIC_SCORE.nextMilestone}</span>
+          <div className="flex items-center gap-1.5">
+            <div className="w-28 h-1.5 bg-white/10 rounded-full overflow-hidden">
+              <motion.div className="h-full bg-amber-400 rounded-full"
+                initial={{ width: 0 }} animate={{ width: `${pct}%` }} transition={{ duration: 1, delay: 0.3 }} />
+            </div>
+            <span className="text-xs text-white/40 tabular-nums">{tierInfo.nextMilestone}</span>
+          </div>
         </div>
+      )}
+
+      {/* Report CTA (citizen only) */}
+      {user?.role === "citizen" && (
+        <button onClick={onReport}
+          className="hidden lg:flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-sm px-4 py-2 rounded-xl transition-colors shadow-md shadow-emerald-900/40 flex-shrink-0">
+          <Plus size={16} /> Report Civic Issue
+        </button>
+      )}
+
+      {/* ── Notification Bell ── */}
+      <div ref={bellRef} className="relative flex-shrink-0">
+        <button
+          onClick={() => setBellOpen((o) => !o)}
+          className="relative p-2 rounded-lg hover:bg-white/10 transition-colors"
+          aria-label={`Notifications${unread > 0 ? ` (${unread} unread)` : ""}`}
+        >
+          <Bell size={18} />
+          {/* Unread badge — WhatsApp/Instagram style */}
+          <AnimatePresence>
+            {unread > 0 && (
+              <motion.span
+                key="badge"
+                initial={{ scale: 0 }}
+                animate={{ scale: 1 }}
+                exit={{ scale: 0 }}
+                transition={{ type: "spring", stiffness: 500, damping: 25 }}
+                className="absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] rounded-full bg-red-500 text-white text-[10px] font-black flex items-center justify-center px-1 leading-none shadow-lg"
+              >
+                {unread > 9 ? "9+" : unread}
+              </motion.span>
+            )}
+          </AnimatePresence>
+        </button>
+
+        {/* Dropdown */}
+        <AnimatePresence>
+          {bellOpen && (
+            <motion.div
+              initial={{ opacity: 0, y: -8, scale: 0.96 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: -8, scale: 0.96 }}
+              transition={{ type: "spring", stiffness: 400, damping: 28 }}
+              className="absolute right-0 top-full mt-2 w-80 bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden z-[9999]"
+            >
+              {/* Header */}
+              <div className="flex items-center justify-between px-4 py-3 border-b border-slate-100 bg-slate-50">
+                <div className="flex items-center gap-2">
+                  <Bell size={14} className="text-slate-600" />
+                  <span className="text-sm font-bold text-slate-800">Notifications</span>
+                  {unread > 0 && (
+                    <span className="bg-red-500 text-white text-xs font-black px-1.5 py-0.5 rounded-full">{unread}</span>
+                  )}
+                </div>
+                {unread > 0 && (
+                  <button onClick={() => markAllRead(mobile)}
+                    className="flex items-center gap-1 text-xs text-emerald-600 font-semibold hover:text-emerald-700 transition-colors">
+                    <CheckCheck size={12} /> Mark all read
+                  </button>
+                )}
+              </div>
+
+              {/* Notification list */}
+              <div className="max-h-80 overflow-y-auto">
+                {myNotifs.length === 0 ? (
+                  <div className="flex flex-col items-center justify-center py-10 text-slate-400 space-y-2">
+                    <Bell size={28} className="opacity-20" />
+                    <p className="text-sm font-semibold">No notifications yet</p>
+                    <p className="text-xs opacity-70">Updates on your reports will appear here</p>
+                  </div>
+                ) : (
+                  myNotifs.map((n) => (
+                    <button key={n.id} onClick={() => handleNotifClick(n)}
+                      className={`w-full text-left flex items-start gap-3 px-4 py-3 border-b border-slate-50 last:border-0 hover:bg-slate-50 transition-colors ${
+                        !n.read ? "bg-blue-50/60" : "bg-white"
+                      }`}>
+                      {/* Status icon */}
+                      <span className="text-xl flex-shrink-0 mt-0.5">{statusIcon(n.statusTo)}</span>
+                      <div className="flex-1 min-w-0">
+                        <p className={`text-xs font-bold leading-snug ${statusColor(n.statusTo)}`}>{n.message}</p>
+                        <p className="text-xs text-slate-500 mt-0.5 truncate">{n.title}</p>
+                        <div className="flex items-center justify-between mt-1">
+                          <span className="text-[10px] text-slate-400">{timeAgo(n.at)}</span>
+                          {n.actionRating && (
+                            <span className="flex items-center gap-0.5 text-[10px] text-amber-600 font-semibold">
+                              <ExternalLink size={9} /> Rate & verify
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      {!n.read && (
+                        <span className="w-2 h-2 rounded-full bg-blue-500 flex-shrink-0 mt-1.5" />
+                      )}
+                    </button>
+                  ))
+                )}
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
       </div>
 
-      {/* Report CTA */}
-      <button
-        onClick={onReport}
-        className="hidden lg:flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-sm px-4 py-2 rounded-xl transition-colors shadow-md shadow-emerald-900/40 flex-shrink-0"
-      >
-        <Plus size={16} />
-        Report Civic Issue
-      </button>
-
-      {/* Bell */}
-      <button
-        className="relative p-2 rounded-lg hover:bg-white/10 transition-colors flex-shrink-0"
-        aria-label="Notifications"
-      >
-        <Bell size={18} />
-        <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-red-500" />
-      </button>
-
-      {/* Avatar / initials */}
+      {/* Avatar */}
       <div className="w-8 h-8 rounded-full bg-emerald-600 flex items-center justify-center text-xs font-bold flex-shrink-0">
         {user?.initials ?? "RK"}
       </div>
 
       {/* Logout */}
-      <button
-        onClick={handleLogout}
-        title="Logout"
-        className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-white/20 text-white/70 hover:text-white hover:bg-white/10 transition-colors text-xs font-semibold flex-shrink-0"
-      >
-        <LogOut size={14} />
-        <span className="hidden sm:block">Logout</span>
+      <button onClick={handleLogout} title="Logout"
+        className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-white/20 text-white/70 hover:text-white hover:bg-white/10 transition-colors text-xs font-semibold flex-shrink-0">
+        <LogOut size={14} /><span className="hidden sm:block">Logout</span>
       </button>
     </header>
   );

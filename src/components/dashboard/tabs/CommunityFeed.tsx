@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useState, useEffect, useRef, useMemo } from "react";
 import { motion } from "framer-motion";
 import {
   ThumbsUp, Clock, AlertTriangle, Car, Zap, Trash2,
@@ -8,11 +8,16 @@ import {
 } from "lucide-react";
 import { MapPin as MapPinType, IssueCategory } from "@/lib/mockData";
 import { STATUS_CONFIG, CATEGORY_CONFIG, SEVERITY_CONFIG } from "@/lib/categoryConfig";
-import { MapFilters } from "@/components/dashboard/MapFilterBar";
+import { MapFilters, isFilterDirty, clearIssueFiltersKeepingCity } from "@/lib/issueFilters";
+import { useIssues } from "@/lib/issueStore";
+import { useSession } from "@/lib/session";
+import { isIssueOwnedByUser } from "@/lib/civicScore";
 import SlaCountdown from "@/components/SlaCountdown";
 
 interface Props {
   issues: MapPinType[];
+  totalCount?: number;
+  selectedIssueId?: string | null;
   filters: MapFilters;
   simOffset?: number;
   onFiltersChange: (f: MapFilters) => void;
@@ -24,7 +29,7 @@ interface Props {
 function timeAgo(dateStr: string) {
   const diff = Date.now() - new Date(dateStr).getTime();
   const h = Math.floor(diff / 3.6e6);
-  if (h < 1) return `${Math.floor(diff / 60000)}m ago`;
+  if (h < 1) return `${Math.max(0, Math.floor(diff / 60000))}m ago`;
   if (h < 24) return `${h}h ago`;
   return `${Math.floor(h / 24)}d ago`;
 }
@@ -55,38 +60,45 @@ const PRIORITY_BADGE: Record<string, { label: string; cls: string }> = {
 };
 
 export default function CommunityFeed({
-  issues, filters, simOffset = 0, onFiltersChange, onConfirm, onViewResolved, onPinFocus,
+  issues,
+  totalCount,
+  selectedIssueId,
+  filters,
+  simOffset = 0,
+  onFiltersChange,
+  onConfirm,
+  onViewResolved,
+  onPinFocus,
 }: Props) {
-  const [confirmed, setConfirmed] = useState<Set<string>>(new Set());
+  const { user } = useSession();
+  const { lastSubmittedIssueId, getUserConfirmedIds } = useIssues();
+  const currentUserPhone = user?.mobile;
+  const currentUserId = user?.mobile ? `cit_${user.mobile}` : undefined;
+  const confirmed = new Set(getUserConfirmedIds(currentUserPhone));
+  const cardRefs = useRef<Map<string, HTMLDivElement>>(new Map());
 
-  const handleConfirm = (id: string) => {
+  useEffect(() => {
+    if (!selectedIssueId) return;
+    const el = cardRefs.current.get(selectedIssueId);
+    if (el) {
+      el.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+  }, [selectedIssueId]);
+
+  const handleConfirm = (e: React.MouseEvent, id: string) => {
+    e.stopPropagation();
     if (confirmed.has(id)) return;
-    setConfirmed((prev) => { const n = new Set(prev); n.add(id); return n; });
     onConfirm(id);
   };
 
-  const q = filters.search.toLowerCase();
-  const filtered = issues
-    .filter((issue) => {
-      if (filters.status === "critical") {
-        if (issue.severity !== "critical" && issue.severity !== "high") return false;
-      } else if (filters.status === "work_in_progress") {
-        if (issue.status !== "work_in_progress" && issue.status !== "assigned") return false;
-      } else if (filters.status === "resolved") {
-        if (issue.status !== "resolved") return false;
-      } else if (filters.status === "mine") {
-        if (!issue.isMine) return false;
+  // Single source of truth: `issues` is already filtered identically to the map.
+  // Sort newly submitted item first, then reopened, severity, and confirmations.
+  const sorted = useMemo(() => {
+    return [...issues].sort((a, b) => {
+      if (lastSubmittedIssueId) {
+        if (a.id === lastSubmittedIssueId && b.id !== lastSubmittedIssueId) return -1;
+        if (b.id === lastSubmittedIssueId && a.id !== lastSubmittedIssueId) return 1;
       }
-      if (filters.category && issue.category !== filters.category) return false;
-      if (filters.ward && issue.wardName !== filters.ward) return false;
-      if (q) {
-        const hay = `${issue.title} ${issue.landmark} ${issue.description} ${issue.ticketId}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      return true;
-    })
-    .sort((a, b) => {
-      // Sort: reopened first, then by severity, then by confirmation count
       if (a.status === "reopened" && b.status !== "reopened") return -1;
       if (b.status === "reopened" && a.status !== "reopened") return 1;
       const sevOrder = { critical: 0, high: 1, medium: 2, low: 3 };
@@ -94,8 +106,10 @@ export default function CommunityFeed({
       if (sevDiff !== 0) return sevDiff;
       return b.confirmations - a.confirmations;
     });
+  }, [issues, lastSubmittedIssueId]);
 
-  const isDirty = filters.status !== "all" || filters.category !== "" || filters.search !== "" || filters.ward !== "";
+  const isDirty = isFilterDirty(filters);
+  const overallCount = totalCount ?? issues.length;
 
   return (
     <div className="p-3 space-y-3">
@@ -103,17 +117,18 @@ export default function CommunityFeed({
         <p className="text-xs font-semibold text-slate-500 uppercase tracking-wide">
           Ward Active Issues
         </p>
-        <span className="text-xs bg-emerald-50 text-emerald-700 font-semibold px-2 py-0.5 rounded-full border border-emerald-200">
-          {filtered.length} / {issues.length} reports
+        <span className="text-xs bg-emerald-50 text-emerald-700 font-semibold px-2 py-0.5 rounded-full border border-emerald-200 tabular-nums">
+          {sorted.length} / {overallCount} reports
         </span>
       </div>
 
-      {filtered.length === 0 && (
+      {sorted.length === 0 && (
         <div className="text-center py-8 space-y-3">
           <p className="text-sm text-slate-400">No issues match the current filters.</p>
           {isDirty && (
             <button
-              onClick={() => onFiltersChange({ status: "all", category: "", search: "", ward: "" })}
+              type="button"
+              onClick={() => onFiltersChange(clearIssueFiltersKeepingCity(filters))}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-600 text-xs font-semibold rounded-lg transition-colors"
             >
               <RotateCcw size={12} /> Reset Filters
@@ -122,23 +137,34 @@ export default function CommunityFeed({
         </div>
       )}
 
-      {filtered.map((issue, idx) => {
+      {sorted.map((issue, idx) => {
         const statusCfg      = STATUS_CONFIG[issue.status];
         const catCfg         = CATEGORY_CONFIG[issue.category];
         const severityCfg    = SEVERITY_CONFIG[issue.severity];
+        const isOwn          = isIssueOwnedByUser(issue, currentUserPhone, currentUserId);
         const hasConfirmed   = confirmed.has(issue.id);
         const confirmHeatCls = confirmHeat(issue.confirmations);
         const priorityBadge  = PRIORITY_BADGE[issue.priority ?? "normal"];
         const isReopened     = issue.status === "reopened";
+        const isSelected     = selectedIssueId === issue.id;
 
         return (
           <motion.div
             key={issue.id}
+            ref={(el) => {
+              if (el) cardRefs.current.set(issue.id, el);
+              else cardRefs.current.delete(issue.id);
+            }}
+            onClick={() => onPinFocus(issue)}
             initial={{ opacity: 0, y: 12 }}
             animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: idx * 0.03 }}
-            className={`bg-white border rounded-xl p-3 hover:shadow-sm transition-all ${
-              isReopened ? "border-orange-300 bg-orange-50/30" : "border-slate-200 hover:border-slate-300"
+            transition={{ delay: Math.min(idx * 0.03, 0.25) }}
+            className={`cursor-pointer bg-white border rounded-xl p-3 hover:shadow-sm transition-all ${
+              isSelected
+                ? "border-emerald-500 ring-2 ring-emerald-400/50 bg-emerald-50/30 shadow-md"
+                : isReopened
+                ? "border-orange-300 bg-orange-50/30"
+                : "border-slate-200 hover:border-slate-300"
             }`}
           >
             {/* Header row */}
@@ -202,8 +228,16 @@ export default function CommunityFeed({
               </div>
               <div className="flex items-center gap-1.5">
                 <button
-                  onClick={() => onPinFocus(issue)}
-                  className="w-7 h-7 flex items-center justify-center rounded-lg bg-slate-50 border border-slate-200 text-slate-500 hover:bg-emerald-50 hover:text-emerald-600 hover:border-emerald-200 transition-colors"
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onPinFocus(issue);
+                  }}
+                  className={`w-7 h-7 flex items-center justify-center rounded-lg border transition-colors ${
+                    isSelected
+                      ? "bg-emerald-600 border-emerald-600 text-white"
+                      : "bg-slate-50 border-slate-200 text-slate-500 hover:bg-emerald-50 hover:text-emerald-600 hover:border-emerald-200"
+                  }`}
                   title="Show on map"
                 >
                   <MapPinIcon size={12} />
@@ -211,14 +245,23 @@ export default function CommunityFeed({
 
                 {issue.status === "resolved" || issue.status === "proof_uploaded" ? (
                   <button
-                    onClick={() => onViewResolved(issue)}
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onViewResolved(issue);
+                    }}
                     className="flex items-center gap-1 px-2.5 py-1 bg-emerald-50 border border-emerald-200 text-emerald-700 rounded-lg text-xs font-semibold hover:bg-emerald-100 transition-colors"
                   >
                     <Eye size={11} /> View Proof
                   </button>
+                ) : isOwn ? (
+                  <span className="px-2 py-1 rounded-lg bg-slate-100 text-slate-500 text-[11px] font-semibold">
+                    Your Report · {issue.confirmations} 👍
+                  </span>
                 ) : (
                   <button
-                    onClick={() => handleConfirm(issue.id)}
+                    type="button"
+                    onClick={(e) => handleConfirm(e, issue.id)}
                     disabled={hasConfirmed}
                     className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors border ${
                       hasConfirmed

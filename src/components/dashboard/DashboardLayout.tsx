@@ -1,19 +1,27 @@
 "use client";
-import { useState, useCallback, useEffect, useRef } from "react";
+import { useState, useCallback, useEffect, useMemo, useRef } from "react";
 import { useRouter } from "next/navigation";
 import dynamic from "next/dynamic";
-import { AnimatePresence } from "framer-motion";
+import { AnimatePresence, motion } from "framer-motion";
 import DashboardHeader from "./DashboardHeader";
 import RightPanel from "./RightPanel";
 import ReportDrawer from "./ReportDrawer";
 import ResolvedProofModal from "./ResolvedProofModal";
 import MapFilterBar, { MapFilters } from "./MapFilterBar";
 import TimeDemoBar from "@/components/TimeDemoBar";
-import { MOCK_ISSUES, MapPin, CIVIC_SCORE, SEVERITY_POINTS } from "@/lib/mockData";
+import { MapPin } from "@/lib/mockData";
 import { KARNATAKA_DISTRICTS } from "@/lib/karnatakaData";
+import { CATEGORY_CONFIG, STATUS_CONFIG, SEVERITY_CONFIG } from "@/lib/categoryConfig";
 import { useSession } from "@/lib/session";
 import { useIssues } from "@/lib/issueStore";
 import { applyTimeEscalations } from "@/lib/slaUtils";
+import { computeCitizenImpact } from "@/lib/civicScore";
+import {
+  DEFAULT_FILTERS,
+  filterIssues,
+  ensureIssueVisibleInFilters,
+  getDistrictIdForWard,
+} from "@/lib/issueFilters";
 
 const LeafletMap = dynamic(() => import("./LeafletMap"), {
   ssr: false,
@@ -24,9 +32,8 @@ const LeafletMap = dynamic(() => import("./LeafletMap"), {
   ),
 });
 
-export interface FlyTarget { lat: number; lng: number; zoom: number; }
+export interface FlyTarget { lat: number; lng: number; zoom: number; key?: number; }
 
-const DEFAULT_FILTERS: MapFilters = { status: "all", category: "", search: "", ward: "" };
 const DEFAULT_PANEL_WIDTH = 420;
 const MIN_PANEL_WIDTH = 320;
 const MAX_PANEL_WIDTH_RATIO = 0.65;
@@ -34,22 +41,77 @@ const MAX_PANEL_WIDTH_RATIO = 0.65;
 export default function DashboardLayout() {
   const { user } = useSession();
   const router   = useRouter();
-  const { issues, confirmIssue, submitNewIssue, citizenVerify } = useIssues();
+  const {
+    issues,
+    lastSubmittedIssueId,
+    confirmIssue,
+    getUserConfirmedIds,
+    addIssueComment,
+    submitNewIssue,
+    citizenVerify,
+    ensureCitySeedIssues,
+  } = useIssues();
 
   useEffect(() => {
     if (!user) router.replace("/");
   }, [user, router]);
 
+  const currentUserPhone = user?.mobile;
+  const currentUserId = user?.mobile ? `cit_${user.mobile}` : undefined;
+
   const [proofModalIssue, setProofModal] = useState<MapPin | null>(null);
+  const [previewIssue, setPreviewIssue]  = useState<MapPin | null>(null);
+  const [selectedIssueId, setSelectedIssueId] = useState<string | null>(null);
   const [drawerOpen, setDrawerOpen]      = useState(false);
-  const [filters, setFilters]            = useState<MapFilters>(DEFAULT_FILTERS);
+  const [hypeToast, setHypeToast]        = useState<string | null>(null);
+  const [filters, setFilters]            = useState<MapFilters>(() => ({
+    ...DEFAULT_FILTERS,
+    districtId: user?.districtId || "mysuru",
+  }));
   const [flyTarget, setFlyTarget]        = useState<FlyTarget | null>(null);
   const [mobileView, setMobileView]      = useState<"map" | "feed">("map");
-  const [civicScore, setCivicScore]      = useState(CIVIC_SCORE.current);
   const [simOffset, setSimOffset]        = useState(0);
 
   // apply SLA time escalations for display only (read-only derived view)
-  const displayIssues = applyTimeEscalations(issues, simOffset);
+  const displayIssues = useMemo(
+    () => applyTimeEscalations(issues, simOffset),
+    [issues, simOffset],
+  );
+
+  // Dynamic per-user Civic Impact score computed from live shared state
+  const confirmedByMeIds = getUserConfirmedIds(currentUserPhone);
+  const impactSummary = useMemo(
+    () =>
+      computeCitizenImpact(
+        displayIssues,
+        currentUserPhone,
+        currentUserId,
+        confirmedByMeIds.length,
+      ),
+    [displayIssues, currentUserPhone, currentUserId, confirmedByMeIds.length],
+  );
+  const civicScore = impactSummary.score;
+
+  // Active city baseline (used for X / Y totals in both top bar and side panel)
+  const cityIssues = useMemo(
+    () =>
+      filters.districtId
+        ? displayIssues.filter((i) => i.districtId === filters.districtId)
+        : displayIssues,
+    [displayIssues, filters.districtId],
+  );
+
+  // Single Source of Truth: exact same filteredIssues array passed to Map, Ward Feed & My Reports
+  const filteredIssues = useMemo(
+    () =>
+      filterIssues(displayIssues, filters, {
+        currentUserPhone,
+        currentUserId,
+      }),
+    [displayIssues, filters, currentUserPhone, currentUserId],
+  );
+
+  const activeHighlightId = selectedIssueId ?? lastSubmittedIssueId;
 
   const handleAdvance  = useCallback((ms: number) => setSimOffset((p) => p + ms), []);
   const handleResetSim = useCallback(() => setSimOffset(0), []);
@@ -58,9 +120,15 @@ export default function DashboardLayout() {
   useEffect(() => {
     if (!user || initialFlyDone.current) return;
     initialFlyDone.current = true;
+    ensureCitySeedIssues(user.districtId, user.wardId, user.wardName, user.districtName);
+    setFilters((prev) => ({
+      ...prev,
+      districtId: user.districtId || "mysuru",
+      ward: "",
+    }));
     const dist = KARNATAKA_DISTRICTS.find((d) => d.id === user.districtId);
-    if (dist) setFlyTarget({ lat: dist.lat, lng: dist.lng, zoom: dist.zoom });
-  }, [user]);
+    if (dist) setFlyTarget({ lat: dist.lat, lng: dist.lng, zoom: dist.zoom, key: Date.now() });
+  }, [user, ensureCitySeedIssues]);
 
   // Draggable resizer
   const [panelWidth, setPanelWidth] = useState(DEFAULT_PANEL_WIDTH);
@@ -100,33 +168,101 @@ export default function DashboardLayout() {
   const handleResizerDoubleClick = useCallback(() => { setPanelWidth(DEFAULT_PANEL_WIDTH); setCollapsed(false); }, []);
 
   const handlePinClick = useCallback((issue: MapPin) => {
-    if (issue.status === "resolved" || issue.status === "proof_uploaded") setProofModal(issue);
-    setFlyTarget({ lat: issue.lat, lng: issue.lng, zoom: 16 });
+    // Two-way sync: highlight corresponding side card + show preview without mutating filters
+    setSelectedIssueId(issue.id);
+    setPreviewIssue(issue);
+    setFlyTarget({ lat: issue.lat, lng: issue.lng, zoom: 16, key: Date.now() });
   }, []);
 
-  const handleConfirm = useCallback((id: string) => {
-    confirmIssue(id);
-    setCivicScore((s) => s + 10);
-  }, [confirmIssue]);
+  const handlePinFocus = useCallback((issue: MapPin) => {
+    // Auto-switch city if needed, clear conflicting filters, open preview, and fly to exact pin
+    setFilters((prev) => ensureIssueVisibleInFilters(prev, issue));
+    setSelectedIssueId(issue.id);
+    setPreviewIssue(issue);
+    setMobileView("map");
+    setFlyTarget({ lat: issue.lat, lng: issue.lng, zoom: 16, key: Date.now() });
+  }, []);
+
+  const handleConfirm = useCallback((id: string, hypedIssue?: MapPin) => {
+    const alreadyHyped = currentUserPhone
+      ? getUserConfirmedIds(currentUserPhone).includes(id)
+      : false;
+    confirmIssue(id, currentUserPhone);
+    if (hypedIssue) {
+      setFilters((prev) => ensureIssueVisibleInFilters(prev, hypedIssue));
+      setSelectedIssueId(hypedIssue.id);
+      setFlyTarget({ lat: hypedIssue.lat, lng: hypedIssue.lng, zoom: 16, key: Date.now() });
+      setHypeToast(
+        alreadyHyped
+          ? `Already hyped ${hypedIssue.ticketId} — zoomed to existing report`
+          : `🔥 Hyped ${hypedIssue.ticketId}! +5 Civic Points awarded`,
+      );
+      setTimeout(() => setHypeToast(null), 4000);
+    }
+  }, [confirmIssue, currentUserPhone, getUserConfirmedIds]);
+
+  const handleOpenExistingFromDuplicate = useCallback((iss: MapPin) => {
+    setDrawerOpen(false);
+    setFilters((prev) => ensureIssueVisibleInFilters(prev, iss));
+    setSelectedIssueId(iss.id);
+    setPreviewIssue(null);
+    setProofModal(iss);
+    setFlyTarget({ lat: iss.lat, lng: iss.lng, zoom: 16, key: Date.now() });
+  }, []);
+
+  const handleAddComment = useCallback((id: string, text: string) => {
+    addIssueComment(id, user?.name ?? "Citizen", text);
+  }, [addIssueComment, user?.name]);
 
   const handleNewIssue = useCallback((issue: MapPin) => {
-    submitNewIssue(issue);
-    setFlyTarget({ lat: issue.lat, lng: issue.lng, zoom: 16 });
-    setCivicScore((s) => s + SEVERITY_POINTS[issue.severity]);
+    const saved = submitNewIssue(issue);
+    setFilters((prev) => ensureIssueVisibleInFilters(prev, saved));
+    setSelectedIssueId(saved.id);
+    setMobileView("map");
+    setFlyTarget({ lat: saved.lat, lng: saved.lng, zoom: 16, key: Date.now() });
   }, [submitNewIssue]);
 
-  const handleVerify = useCallback((id: string, reopen: boolean) => {
-    citizenVerify(id, reopen, user?.name ?? "Citizen");
+  const handleVerify = useCallback((id: string, reopen: boolean, rating?: number, feedback?: string) => {
+    citizenVerify(id, reopen, user?.name ?? "Citizen", rating, feedback);
     setProofModal(null);
   }, [citizenVerify, user]);
 
   const handleDistrictFly = useCallback((districtId: string) => {
+    if (districtId) {
+      ensureCitySeedIssues(districtId);
+    }
+    setFilters((prev) => ({
+      ...prev,
+      districtId,
+      ward:
+        prev.ward && districtId && getDistrictIdForWard(prev.ward) !== districtId
+          ? ""
+          : prev.ward,
+    }));
+    if (!districtId) {
+      setFlyTarget({ lat: 13.0, lng: 76.6, zoom: 7, key: Date.now() });
+      return;
+    }
     const dist = KARNATAKA_DISTRICTS.find((d) => d.id === districtId);
-    if (dist) setFlyTarget({ lat: dist.lat, lng: dist.lng, zoom: dist.zoom });
-  }, []);
+    if (dist) setFlyTarget({ lat: dist.lat, lng: dist.lng, zoom: dist.zoom, key: Date.now() });
+  }, [ensureCitySeedIssues]);
 
   const handleFilterWard = useCallback((wardName: string) => {
-    setFilters((prev) => ({ ...prev, ward: wardName }));
+    if (!wardName) {
+      setFilters((prev) => ({ ...prev, ward: "" }));
+      return;
+    }
+    const wardDistId = getDistrictIdForWard(wardName);
+    setFilters((prev) => ({
+      ...prev,
+      districtId: wardDistId ?? prev.districtId,
+      ward: wardName,
+    }));
+    const dist = KARNATAKA_DISTRICTS.find((d) => d.id === wardDistId);
+    const ward = dist?.wards.find((w) => w.name === wardName);
+    if (ward) {
+      setFlyTarget({ lat: ward.lat, lng: ward.lng, zoom: 14, key: Date.now() });
+    }
   }, []);
 
   if (!user) return null;
@@ -134,7 +270,15 @@ export default function DashboardLayout() {
 
   return (
     <div className="flex flex-col overflow-hidden" style={{ height: "100dvh" }}>
-      <DashboardHeader onReport={() => setDrawerOpen(true)} civicScore={civicScore} />
+      <DashboardHeader onReport={() => setDrawerOpen(true)} civicScore={civicScore}
+        onOpenIssue={(issueId, actionRating) => {
+          const issue = displayIssues.find((i) => i.id === issueId);
+          if (issue) {
+            if (actionRating) { setProofModal(issue); }
+            else { handlePinFocus(issue); }
+          }
+        }}
+      />
       {simOffset > 0 && (
         <TimeDemoBar simOffset={simOffset} onAdvance={handleAdvance} onReset={handleResetSim} />
       )}
@@ -149,14 +293,48 @@ export default function DashboardLayout() {
         ))}
       </div>
 
-      <div className="flex flex-1 overflow-hidden relative">
+      <div className="flex flex-1 min-h-0 overflow-hidden relative">
         {/* Map pane */}
-        <div className={`${mobileView === "map" ? "flex" : "hidden"} lg:flex flex-col flex-1 relative min-w-0 overflow-hidden`}>
+        <div className={`${mobileView === "map" ? "flex" : "hidden"} lg:flex flex-col flex-1 relative min-w-0 min-h-0 overflow-hidden`}>
           <div className="flex-shrink-0 z-10 bg-white/95 backdrop-blur-sm border-b border-slate-200/80 shadow-sm px-3 py-2">
-            <MapFilterBar filters={filters} onFiltersChange={setFilters} onDistrictChange={handleDistrictFly} />
+            <MapFilterBar
+              filters={filters}
+              onFiltersChange={setFilters}
+              onDistrictChange={handleDistrictFly}
+              userWardName={user.wardName}
+              userDistrictId={user.districtId}
+              filteredCount={filteredIssues.length}
+              totalCount={cityIssues.length}
+            />
           </div>
           <div className="flex-1 relative min-h-0">
-            <LeafletMap issues={displayIssues} filters={filters} flyTarget={flyTarget} onPinClick={handlePinClick} />
+            <LeafletMap
+              issues={filteredIssues}
+              preFiltered
+              filters={filters}
+              flyTarget={flyTarget}
+              highlightedIssueId={activeHighlightId}
+              onPinClick={handlePinClick}
+            />
+            <AnimatePresence>
+              {lastSubmittedIssueId && (() => {
+                const livePin = displayIssues.find((i) => i.id === lastSubmittedIssueId);
+                if (!livePin) return null;
+                return (
+                  <motion.div
+                    key={livePin.id}
+                    initial={{ opacity: 0, y: -8 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -8 }}
+                    className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 z-[450] flex items-center gap-2 rounded-full bg-slate-900/90 text-white px-3.5 py-1.5 text-xs font-semibold shadow-lg backdrop-blur-sm border border-emerald-400/50"
+                  >
+                    <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping" />
+                    <span>Live on map: {livePin.ticketId}</span>
+                    <span className="text-emerald-300">{livePin.wardName}</span>
+                  </motion.div>
+                );
+              })()}
+            </AnimatePresence>
           </div>
         </div>
 
@@ -168,14 +346,27 @@ export default function DashboardLayout() {
         </div>
 
         {/* Right panel */}
-        <div className={`${mobileView === "feed" ? "flex" : "hidden"} lg:flex flex-shrink-0 h-full overflow-hidden`}
-          style={{ width: effectivePanelWidth }}>
-          <RightPanel issues={displayIssues} civicScore={civicScore} filters={filters} simOffset={simOffset}
-            onFiltersChange={setFilters} onConfirm={handleConfirm}
+        <div
+          className={`${mobileView === "feed" ? "flex w-full" : "hidden"} lg:flex lg:flex-shrink-0 lg:w-[var(--panel-w)] h-full min-h-0 overflow-hidden`}
+          style={{ "--panel-w": `${effectivePanelWidth}px` } as React.CSSProperties}
+        >
+          <RightPanel
+            issues={displayIssues}
+            cityIssuesCount={cityIssues.length}
+            filteredIssues={filteredIssues}
+            selectedIssueId={activeHighlightId}
+            civicScore={civicScore}
+            impactSummary={impactSummary}
+            filters={filters}
+            simOffset={simOffset}
+            onFiltersChange={setFilters}
+            onConfirm={handleConfirm}
             onViewResolved={(iss) => setProofModal(iss)}
-            onPinFocus={(issue) => setFlyTarget({ lat: issue.lat, lng: issue.lng, zoom: 16 })}
-            collapsed={collapsed} onToggleCollapse={() => setCollapsed((c) => !c)}
-            panelWidth={panelWidth} onFilterWard={handleFilterWard} />
+            onPinFocus={handlePinFocus}
+            collapsed={collapsed}
+            onToggleCollapse={() => setCollapsed((c) => !c)}
+            onFilterWard={handleFilterWard}
+          />
         </div>
       </div>
 
@@ -185,14 +376,101 @@ export default function DashboardLayout() {
 
       <AnimatePresence>
         {drawerOpen && (
-          <ReportDrawer existingIssues={displayIssues} onConfirm={handleConfirm} onClose={() => setDrawerOpen(false)}
-            onSubmit={(issue) => { handleNewIssue(issue); setDrawerOpen(false); }} />
+          <ReportDrawer
+            existingIssues={displayIssues}
+            onConfirm={handleConfirm}
+            onOpenExisting={handleOpenExistingFromDuplicate}
+            onClose={() => setDrawerOpen(false)}
+            onSubmit={(issue) => { handleNewIssue(issue); setDrawerOpen(false); }}
+          />
+        )}
+      </AnimatePresence>
+
+      {/* Hype confirmation toast */}
+      <AnimatePresence>
+        {hypeToast && (
+          <motion.div
+            initial={{ opacity: 0, y: 16 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 16 }}
+            className="fixed bottom-6 left-1/2 -translate-x-1/2 z-[9600] px-4 py-2.5 rounded-full bg-slate-900 text-white text-xs font-bold shadow-2xl border border-emerald-400/40"
+          >
+            {hypeToast}
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Map pin preview card — single clean popup, no Leaflet popup duplication */}
+      <AnimatePresence>
+        {previewIssue && !proofModalIssue && (
+          <motion.div
+            key="pin-preview"
+            initial={{ opacity: 0, y: 12, scale: 0.96 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 12, scale: 0.96 }}
+            transition={{ type: "spring", stiffness: 400, damping: 30 }}
+            className="fixed bottom-20 left-1/2 -translate-x-1/2 z-[8000] w-full max-w-sm mx-auto px-3 pointer-events-none"
+          >
+            <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden pointer-events-auto">
+              {previewIssue.beforeImage && (
+                <div className="relative h-28">
+                  <img src={previewIssue.beforeImage} alt="" className="w-full h-full object-cover" />
+                  <div className="absolute inset-0 bg-gradient-to-t from-black/50 to-transparent" />
+                  <span
+                    className="absolute bottom-2 left-3 px-2 py-0.5 rounded-full text-xs font-bold"
+                    style={{
+                      color: STATUS_CONFIG[previewIssue.status].color,
+                      background: STATUS_CONFIG[previewIssue.status].bg,
+                    }}>
+                    {STATUS_CONFIG[previewIssue.status].label}
+                  </span>
+                </div>
+              )}
+              <div className="p-3">
+                <div className="flex items-center gap-1.5 mb-1.5 flex-wrap">
+                  <span className="px-2 py-0.5 rounded-full text-xs font-bold"
+                    style={{ color: CATEGORY_CONFIG[previewIssue.category].color, background: CATEGORY_CONFIG[previewIssue.category].bg }}>
+                    {CATEGORY_CONFIG[previewIssue.category].label}
+                  </span>
+                  <span className="px-2 py-0.5 rounded-full text-xs font-bold"
+                    style={{ color: SEVERITY_CONFIG[previewIssue.severity].color, background: SEVERITY_CONFIG[previewIssue.severity].bg }}>
+                    {SEVERITY_CONFIG[previewIssue.severity].label}
+                  </span>
+                </div>
+                <p className="text-sm font-bold text-slate-900 leading-snug mb-0.5">{previewIssue.title}</p>
+                <p className="text-xs text-slate-500 mb-3">📍 {previewIssue.landmark}</p>
+                <div className="flex gap-2">
+                  <button onClick={() => setPreviewIssue(null)}
+                    className="flex-1 py-2 bg-slate-100 text-slate-600 rounded-xl text-xs font-semibold hover:bg-slate-200 transition-colors">
+                    Dismiss
+                  </button>
+                  <button
+                    onClick={() => {
+                      setProofModal(previewIssue);
+                      setPreviewIssue(null);
+                    }}
+                    className="flex-1 py-2 bg-emerald-600 text-white rounded-xl text-xs font-bold hover:bg-emerald-700 transition-colors">
+                    View Full Report
+                  </button>
+                </div>
+              </div>
+            </div>
+          </motion.div>
         )}
       </AnimatePresence>
 
       <AnimatePresence>
         {proofModalIssue && (
-          <ResolvedProofModal issue={proofModalIssue} onClose={() => setProofModal(null)} onVerify={handleVerify} />
+          <ResolvedProofModal
+            issue={displayIssues.find((i) => i.id === proofModalIssue.id) ?? proofModalIssue}
+            currentUserPhone={currentUserPhone}
+            currentUserId={currentUserId}
+            onClose={() => setProofModal(null)}
+            onVerify={handleVerify}
+            onAddComment={handleAddComment}
+            onConfirm={(id) => handleConfirm(id)}
+            hasConfirmed={confirmedByMeIds.includes(proofModalIssue.id)}
+          />
         )}
       </AnimatePresence>
     </div>

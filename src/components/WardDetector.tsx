@@ -9,7 +9,7 @@ interface Props {
   lang: Language;
   defaultDistrictId?: string;
   defaultWardId?: string;
-  onWardSelect?: (districtId: string, districtName: string, wardId: string, wardName: string) => void;
+  onWardSelect?: (districtId: string, districtName: string, wardId: string, wardName: string, lat?: number, lng?: number) => void;
 }
 
 export default function WardDetector({ lang, defaultDistrictId = "", defaultWardId = "", onWardSelect }: Props) {
@@ -30,7 +30,7 @@ export default function WardDetector({ lang, defaultDistrictId = "", defaultWard
     setDefaultFired(true);
     const dist = KARNATAKA_DISTRICTS.find((d) => d.id === defaultDistrictId);
     const ward = dist?.wards.find((w) => w.id === defaultWardId);
-    if (dist && ward) onWardSelect?.(dist.id, dist.name, ward.id, ward.name);
+    if (dist && ward) onWardSelect?.(dist.id, dist.name, ward.id, ward.name, ward.lat, ward.lng);
   }
 
   const handleDistrictChange = (distId: string) => {
@@ -45,7 +45,7 @@ export default function WardDetector({ lang, defaultDistrictId = "", defaultWard
     setGpsVerified(false);
     if (!selectedDistrict) return;
     const ward = selectedDistrict.wards.find((w) => w.id === wardId);
-    if (ward) onWardSelect?.(selectedDistrict.id, selectedDistrict.name, ward.id, ward.name);
+    if (ward) onWardSelect?.(selectedDistrict.id, selectedDistrict.name, ward.id, ward.name, ward.lat, ward.lng);
   };
 
   const handleDetect = () => {
@@ -60,7 +60,7 @@ export default function WardDetector({ lang, defaultDistrictId = "", defaultWard
       setGpsVerified(true);
       const dist = KARNATAKA_DISTRICTS.find((d) => d.id === distId)!;
       const ward = dist.wards.find((w) => w.id === wardId)!;
-      onWardSelect?.(dist.id, dist.name, ward.id, ward.name);
+      onWardSelect?.(dist.id, dist.name, ward.id, ward.name, ward.lat, ward.lng);
     };
 
     if (typeof navigator !== "undefined" && navigator.geolocation) {

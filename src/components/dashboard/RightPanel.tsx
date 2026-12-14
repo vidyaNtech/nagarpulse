@@ -8,10 +8,16 @@ import CivicPassport from "./tabs/CivicPassport";
 import WardScorecard from "./tabs/WardScorecard";
 import { Layers, FileText, BookOpen, BarChart3, ChevronLeft, ChevronRight } from "lucide-react";
 import { MapFilters } from "./MapFilterBar";
+import { CitizenImpactSummary, isIssueOwnedByUser } from "@/lib/civicScore";
+import { useSession } from "@/lib/session";
 
 interface Props {
   issues: MapPinType[];
+  cityIssuesCount?: number;
+  filteredIssues?: MapPinType[];
+  selectedIssueId?: string | null;
   civicScore: number;
+  impactSummary?: CitizenImpactSummary;
   filters: MapFilters;
   simOffset?: number;
   onFiltersChange: (f: MapFilters) => void;
@@ -20,7 +26,6 @@ interface Props {
   onPinFocus: (issue: MapPinType) => void;
   collapsed: boolean;
   onToggleCollapse: () => void;
-  panelWidth: number;
   onFilterWard: (wardName: string) => void;
 }
 
@@ -35,7 +40,11 @@ type Tab = (typeof TABS)[number]["key"];
 
 export default function RightPanel({
   issues,
+  cityIssuesCount,
+  filteredIssues,
+  selectedIssueId,
   civicScore,
+  impactSummary,
   filters,
   simOffset = 0,
   onFiltersChange,
@@ -44,17 +53,27 @@ export default function RightPanel({
   onPinFocus,
   collapsed,
   onToggleCollapse,
-  panelWidth,
   onFilterWard,
 }: Props) {
+  const { user } = useSession();
+  const currentUserPhone = user?.mobile;
+  const currentUserId = user?.mobile ? `cit_${user.mobile}` : undefined;
+
   const [tab, setTab] = useState<Tab>("feed");
+  const syncedFeedIssues = filteredIssues ?? issues;
+  const syncedMyReports = syncedFeedIssues.filter((i) =>
+    isIssueOwnedByUser(i, currentUserPhone, currentUserId),
+  );
+  const totalMyCount = issues.filter((i) =>
+    isIssueOwnedByUser(i, currentUserPhone, currentUserId),
+  ).length;
 
   return (
     <div className="relative h-full w-full flex overflow-hidden">
       {/* Collapse toggle */}
       <button
         onClick={onToggleCollapse}
-        className="absolute left-0 top-1/2 -translate-y-1/2 -translate-x-full z-20 w-6 h-14 rounded-l-xl bg-white border border-r-0 border-slate-200 flex items-center justify-center shadow-md hover:bg-slate-50 transition-colors"
+        className="hidden lg:flex absolute left-0 top-1/2 -translate-y-1/2 -translate-x-full z-20 w-6 h-14 rounded-l-xl bg-white border border-r-0 border-slate-200 items-center justify-center shadow-md hover:bg-slate-50 transition-colors"
         aria-label={collapsed ? "Expand panel" : "Collapse panel"}
       >
         {collapsed
@@ -64,33 +83,43 @@ export default function RightPanel({
       </button>
 
       {!collapsed && (
-        <div
-          className="h-full flex flex-col bg-white/90 backdrop-blur-md border-l border-slate-200/80 shadow-2xl overflow-hidden"
-          style={{ width: panelWidth }}
-        >
+        <div className="h-full w-full flex flex-col bg-white/90 backdrop-blur-md border-l border-slate-200/80 shadow-2xl overflow-hidden">
           {/* Tab bar */}
           <div className="flex border-b border-slate-200 bg-white flex-shrink-0 px-1 pt-2 gap-0.5 overflow-x-auto">
-            {TABS.map((t) => (
-              <button
-                key={t.key}
-                onClick={() => setTab(t.key)}
-                className={`relative flex items-center gap-1.5 px-2.5 py-2.5 rounded-t-lg text-xs font-semibold transition-colors whitespace-nowrap flex-shrink-0 ${
-                  tab === t.key ? "text-emerald-700" : "text-slate-500 hover:text-slate-700"
-                }`}
-              >
-                {t.icon} {t.label}
-                {tab === t.key && (
-                  <motion.div
-                    layoutId="tabIndicator"
-                    className="absolute bottom-0 left-0 right-0 h-0.5 bg-emerald-600 rounded-full"
-                  />
-                )}
-              </button>
-            ))}
+            {TABS.map((t) => {
+              const badgeCount =
+                t.key === "feed"
+                  ? syncedFeedIssues.length
+                  : t.key === "reports"
+                  ? syncedMyReports.length
+                  : null;
+              return (
+                <button
+                  key={t.key}
+                  onClick={() => setTab(t.key)}
+                  className={`relative flex items-center gap-1.5 px-2.5 py-2.5 rounded-t-lg text-xs font-semibold transition-colors whitespace-nowrap flex-shrink-0 ${
+                    tab === t.key ? "text-emerald-700" : "text-slate-500 hover:text-slate-700"
+                  }`}
+                >
+                  {t.icon} {t.label}
+                  {badgeCount !== null && (
+                    <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 tabular-nums">
+                      {badgeCount}
+                    </span>
+                  )}
+                  {tab === t.key && (
+                    <motion.div
+                      layoutId="tabIndicator"
+                      className="absolute bottom-0 left-0 right-0 h-0.5 bg-emerald-600 rounded-full"
+                    />
+                  )}
+                </button>
+              );
+            })}
           </div>
 
           {/* Tab content */}
-          <div className="flex-1 overflow-y-auto">
+          <div className="flex-1 min-h-0 overflow-y-auto">
             <AnimatePresence mode="wait">
               <motion.div
                 key={tab}
@@ -101,7 +130,9 @@ export default function RightPanel({
               >
                 {tab === "feed" && (
                   <CommunityFeed
-                    issues={issues}
+                    issues={syncedFeedIssues}
+                    totalCount={cityIssuesCount ?? issues.length}
+                    selectedIssueId={selectedIssueId}
                     filters={filters}
                     simOffset={simOffset}
                     onFiltersChange={onFiltersChange}
@@ -112,13 +143,17 @@ export default function RightPanel({
                 )}
                 {tab === "reports" && (
                   <MyReports
-                    issues={issues.filter((i) => i.isMine)}
+                    issues={syncedMyReports}
+                    totalMyCount={totalMyCount}
+                    selectedIssueId={selectedIssueId}
+                    filters={filters}
+                    onFiltersChange={onFiltersChange}
                     onViewResolved={onViewResolved}
                     onPinFocus={onPinFocus}
                   />
                 )}
                 {tab === "passport" && (
-                  <CivicPassport civicScore={civicScore} issues={issues} />
+                  <CivicPassport civicScore={civicScore} impactSummary={impactSummary} issues={issues} />
                 )}
                 {tab === "scorecard" && (
                   <WardScorecard issues={issues} onFilterWard={onFilterWard} />

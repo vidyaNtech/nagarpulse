@@ -2,7 +2,8 @@
 import { useState } from "react";
 import { motion } from "framer-motion";
 import { Trophy, Star, Zap, CheckCircle2, Lock } from "lucide-react";
-import { CIVIC_SCORE, LEADERBOARD, REWARDS } from "@/lib/mockData";
+import { LEADERBOARD, REWARDS } from "@/lib/mockData";
+import { getCivicTierInfo } from "@/lib/civicScore";
 
 interface Props {
   /** Live score passed down from DashboardLayout so it stays in sync */
@@ -13,10 +14,8 @@ export default function CivicRewards({ civicScore }: Props) {
   const [redeeming, setRedeeming] = useState<string | null>(null);
   const [redeemed, setRedeemed] = useState<Set<string>>(new Set());
 
-  // Clamp progress between the two tier thresholds (1000 → 1500)
-  const pct = Math.min(100, Math.max(0,
-    Math.round(((civicScore - 1000) / (CIVIC_SCORE.nextMilestone - 1000)) * 100)
-  ));
+  const tierInfo = getCivicTierInfo(civicScore);
+  const pct = tierInfo.pct;
 
   const handleRedeem = (id: string) => {
     setRedeeming(id);
@@ -37,7 +36,7 @@ export default function CivicRewards({ civicScore }: Props) {
           </div>
           <div className="text-right">
             <span className="inline-flex items-center gap-1.5 bg-amber-500/20 border border-amber-500/30 text-amber-300 font-bold text-xs px-3 py-1.5 rounded-full">
-              <Trophy size={12} /> {CIVIC_SCORE.tier}
+              <Trophy size={12} /> {tierInfo.tier}
             </span>
           </div>
         </div>
@@ -45,8 +44,8 @@ export default function CivicRewards({ civicScore }: Props) {
         {/* Progress bar */}
         <div>
           <div className="flex justify-between text-xs text-white/50 mb-1">
-            <span>Progress to {CIVIC_SCORE.nextTierName}</span>
-            <span className="tabular-nums">{civicScore} / {CIVIC_SCORE.nextMilestone}</span>
+            <span>Progress to {tierInfo.nextTierName}</span>
+            <span className="tabular-nums">{civicScore} / {tierInfo.nextMilestone}</span>
           </div>
           <div className="w-full h-2 bg-white/10 rounded-full overflow-hidden">
             <motion.div
@@ -58,28 +57,10 @@ export default function CivicRewards({ civicScore }: Props) {
           </div>
         </div>
 
-        {/* Score breakdown — each row: pointsEach × count = subtotal */}
-        <div className="mt-3 space-y-1.5 border-t border-white/10 pt-3">
-          <p className="text-xs text-white/40 uppercase tracking-wide mb-1.5">Score Breakdown</p>
-          {CIVIC_SCORE.breakdown.map((b, i) => (
-            <div key={i} className="flex items-center justify-between text-xs gap-2">
-              <span className="text-white/60 flex-1">{b.label}</span>
-              <span className="tabular-nums text-right whitespace-nowrap">
-                <span className="text-amber-300 font-bold">+{b.pointsEach} pts</span>
-                <span className="text-white/30 mx-1">×</span>
-                <span className="text-white/50">{b.count}</span>
-                <span className="text-white/20 ml-1.5">=</span>
-                <span className="ml-1.5 text-amber-200 font-black">{b.subtotal}</span>
-              </span>
-            </div>
-          ))}
-          {/* Total row */}
-          <div className="flex items-center justify-between text-xs pt-1.5 border-t border-white/10 mt-1">
-            <span className="text-white/80 font-semibold">Total</span>
-            <span className="text-amber-300 font-black tabular-nums text-sm">
-              {CIVIC_SCORE.breakdown.reduce((acc, b) => acc + b.subtotal, 0).toLocaleString()} pts
-            </span>
-          </div>
+        <div className="mt-3 border-t border-white/10 pt-3">
+          <p className="text-xs text-white/60">
+            Earn points by filing reports (+50), receiving community support (+10), verifying fixes (+40), and supporting neighbors (+5).
+          </p>
         </div>
       </div>
 

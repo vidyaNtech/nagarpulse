@@ -4,16 +4,15 @@ import { ChevronDown, Search, X, RotateCcw, MapPin as MapPinIcon } from "lucide-
 import { KARNATAKA_DISTRICTS } from "@/lib/karnatakaData";
 import { IssueCategory } from "@/lib/mockData";
 import { CATEGORY_CONFIG } from "@/lib/categoryConfig";
+import {
+  MapFilters,
+  DEFAULT_FILTERS,
+  isFilterDirty,
+  clearIssueFiltersKeepingCity,
+} from "@/lib/issueFilters";
 
-// ── Types ─────────────────────────────────────────────────────────────────────
-export interface MapFilters {
-  status: string;        // "all" | "critical" | "work_in_progress" | "resolved" | "mine"
-  category: string;      // "" | IssueCategory
-  search: string;
-  ward: string;          // "" | wardName — set programmatically by WardScorecard
-}
-
-const DEFAULT_FILTERS: MapFilters = { status: "all", category: "", search: "", ward: "" };
+export type { MapFilters };
+export { DEFAULT_FILTERS };
 
 const STATUS_PILLS = [
   { key: "all",              label: "All Issues" },
@@ -21,6 +20,13 @@ const STATUS_PILLS = [
   { key: "work_in_progress", label: "🔵 In Progress" },
   { key: "resolved",         label: "✅ Resolved" },
   { key: "mine",             label: "👤 Mine" },
+] as const;
+
+const PRIORITY_OPTIONS = [
+  { key: "",             label: "All Priorities" },
+  { key: "critical_sla", label: "🔥 Critical SLA" },
+  { key: "urgent",       label: "⚡ Urgent" },
+  { key: "normal",       label: "Normal" },
 ] as const;
 
 const CATEGORY_KEYS: IssueCategory[] = ["pothole", "traffic", "streetlight", "waste", "drainage", "flyover"];
@@ -39,10 +45,21 @@ interface Props {
   filters: MapFilters;
   onFiltersChange: (f: MapFilters) => void;
   onDistrictChange: (districtId: string) => void;
+  userWardName?: string;
+  userDistrictId?: string;
+  filteredCount?: number;
+  totalCount?: number;
 }
 
-export default function MapFilterBar({ filters, onFiltersChange, onDistrictChange }: Props) {
-  const [district, setDistrict] = useState("");
+export default function MapFilterBar({
+  filters,
+  onFiltersChange,
+  onDistrictChange,
+  userWardName,
+  userDistrictId,
+  filteredCount,
+  totalCount,
+}: Props) {
   const [searchOpen, setSearchOpen] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
 
@@ -52,14 +69,29 @@ export default function MapFilterBar({ filters, onFiltersChange, onDistrictChang
 
   const setStatus = (s: string) => onFiltersChange({ ...filters, status: s });
   const setCategory = (c: string) => onFiltersChange({ ...filters, category: c === filters.category ? "" : c });
+  const setPriority = (p: string) => onFiltersChange({ ...filters, priority: p });
   const setSearch = (q: string) => onFiltersChange({ ...filters, search: q });
 
-  const isDirty =
-    filters.status !== "all" || filters.category !== "" || filters.search !== "" || filters.ward !== "";
+  const isDirty = isFilterDirty(filters);
 
   const handleDistrictChange = (val: string) => {
-    setDistrict(val);
-    if (val) onDistrictChange(val);
+    onDistrictChange(val);
+  };
+
+  const handleMyAreaToggle = () => {
+    if (!userWardName) return;
+    if (filters.ward === userWardName) {
+      onFiltersChange({ ...filters, ward: "" });
+      return;
+    }
+    if (userDistrictId && filters.districtId !== userDistrictId) {
+      onDistrictChange(userDistrictId);
+    }
+    onFiltersChange({
+      ...filters,
+      districtId: userDistrictId ?? filters.districtId,
+      ward: userWardName,
+    });
   };
 
   return (
@@ -80,11 +112,12 @@ export default function MapFilterBar({ filters, onFiltersChange, onDistrictChang
         </div>
       )}
 
-      {/* Row 1: status pills + search + reset — single line on desktop */}
-      <div className="flex flex-wrap lg:flex-nowrap lg:overflow-x-auto gap-1.5 items-center justify-center lg:justify-start">
+      {/* Row 1: status pills + area scope + priority + search + reset + city */}
+      <div className="flex flex-wrap lg:flex-nowrap lg:overflow-x-auto gap-1.5 items-center justify-center lg:justify-start w-full">
         {STATUS_PILLS.map((pill) => (
           <button
             key={pill.key}
+            type="button"
             onClick={() => setStatus(pill.key)}
             className={`px-3 py-1.5 rounded-full text-xs font-semibold shadow-sm transition-all border backdrop-blur-sm whitespace-nowrap ${
               filters.status === pill.key
@@ -96,10 +129,53 @@ export default function MapFilterBar({ filters, onFiltersChange, onDistrictChang
           </button>
         ))}
 
+        {/* Area scope toggle: All Wards vs My Area */}
+        {userWardName && (
+          <button
+            type="button"
+            onClick={handleMyAreaToggle}
+            className={`px-3 py-1.5 rounded-full text-xs font-semibold shadow-sm transition-all border backdrop-blur-sm whitespace-nowrap ${
+              filters.ward === userWardName
+                ? "bg-emerald-600 text-white border-transparent shadow-md"
+                : "bg-white/90 text-slate-700 border-slate-200 hover:bg-white"
+            }`}
+            title={filters.ward === userWardName ? "Showing My Area — click for All Wards" : "Showing All Wards — click for My Area"}
+          >
+            {filters.ward === userWardName ? "📍 My Area" : "🗺 All Wards"}
+          </button>
+        )}
+
+        {/* Priority / Urgency filter */}
+        <div className="relative">
+          <select
+            value={filters.priority ?? ""}
+            onChange={(e) => setPriority(e.target.value)}
+            className={`appearance-none border rounded-full px-3 py-1.5 pr-7 text-xs font-semibold shadow-sm cursor-pointer focus:outline-none focus:ring-2 focus:ring-emerald-500 ${
+              filters.priority
+                ? "bg-amber-600 text-white border-transparent"
+                : "bg-white/90 text-slate-700 border-slate-200 hover:bg-white"
+            }`}
+            aria-label="Filter by priority"
+          >
+            {PRIORITY_OPTIONS.map((opt) => (
+              <option key={opt.key} value={opt.key} className="text-slate-800 bg-white">
+                {opt.label}
+              </option>
+            ))}
+          </select>
+          <ChevronDown
+            size={11}
+            className={`absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none ${
+              filters.priority ? "text-white" : "text-slate-400"
+            }`}
+          />
+        </div>
+
         {/* Search toggle */}
         <button
+          type="button"
           onClick={() => { setSearchOpen((o) => !o); if (searchOpen) setSearch(""); }}
-          className={`w-8 h-8 rounded-full flex items-center justify-center shadow-sm border transition-all backdrop-blur-sm ${
+          className={`w-8 h-8 rounded-full flex items-center justify-center shadow-sm border transition-all backdrop-blur-sm flex-shrink-0 ${
             searchOpen || filters.search
               ? "bg-[#0F172A] text-white border-transparent"
               : "bg-white/90 text-slate-600 border-slate-200 hover:bg-white"
@@ -109,46 +185,55 @@ export default function MapFilterBar({ filters, onFiltersChange, onDistrictChang
           {searchOpen ? <X size={13} /> : <Search size={13} />}
         </button>
 
-        {/* Reset button — only visible when filters are dirty */}
+        {/* Reset button — clears status/category/priority/ward/search in active city */}
         {isDirty && (
           <button
+            type="button"
             onClick={() => {
-              onFiltersChange(DEFAULT_FILTERS);
+              onFiltersChange(clearIssueFiltersKeepingCity(filters));
               setSearchOpen(false);
             }}
-            className="flex items-center gap-1 px-2.5 py-1.5 rounded-full text-xs font-semibold bg-red-50 text-red-600 border border-red-200 shadow-sm hover:bg-red-100 transition-all backdrop-blur-sm"
+            className="flex items-center gap-1 px-2.5 py-1.5 rounded-full text-xs font-semibold bg-red-50 text-red-600 border border-red-200 shadow-sm hover:bg-red-100 transition-all backdrop-blur-sm whitespace-nowrap"
           >
             <RotateCcw size={11} /> Reset
           </button>
         )}
 
-        {/* District flyTo */}
+        {/* City / District selector — synchronized with BOTH Map and Side Panel */}
         <div className="relative">
           <select
-            value={district}
+            value={filters.districtId ?? ""}
             onChange={(e) => handleDistrictChange(e.target.value)}
             className="appearance-none bg-white/90 backdrop-blur-sm border border-slate-200 rounded-full px-3 py-1.5 pr-7 text-xs font-semibold text-slate-700 shadow-sm hover:bg-white cursor-pointer focus:outline-none focus:ring-2 focus:ring-emerald-500"
-            aria-label="Fly to district"
+            aria-label="Select city or district"
           >
-            <option value="">Fly to District…</option>
+            <option value="">All Cities (Karnataka)</option>
             {KARNATAKA_DISTRICTS.map((d) => (
               <option key={d.id} value={d.id}>{d.name}</option>
             ))}
           </select>
           <ChevronDown size={11} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
         </div>
+
+        {/* Live synced count pill */}
+        {typeof filteredCount === "number" && typeof totalCount === "number" && (
+          <span className="ml-auto px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-[11px] font-bold tabular-nums whitespace-nowrap">
+            {filteredCount} / {totalCount} pins
+          </span>
+        )}
       </div>
 
       {/* Row 2: category chips — single line on desktop */}
-      <div className="flex flex-wrap lg:flex-nowrap lg:overflow-x-auto gap-1 items-center justify-center lg:justify-start">
+      <div className="flex flex-wrap lg:flex-nowrap lg:overflow-x-auto gap-1 items-center justify-center lg:justify-start w-full">
         {CATEGORY_KEYS.map((cat) => {
           const cfg = CATEGORY_CONFIG[cat];
           const active = filters.category === cat;
           return (
             <button
               key={cat}
+              type="button"
               onClick={() => setCategory(cat)}
-              className={`flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold shadow-sm border transition-all backdrop-blur-sm whitespace-nowrap`}
+              className="flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold shadow-sm border transition-all backdrop-blur-sm whitespace-nowrap"
               style={
                 active
                   ? { background: cfg.color, color: "#fff", borderColor: "transparent" }
@@ -175,6 +260,7 @@ export default function MapFilterBar({ filters, onFiltersChange, onDistrictChang
           />
           {filters.search && (
             <button
+              type="button"
               onClick={() => setSearch("")}
               className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
             >

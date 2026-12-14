@@ -31,6 +31,9 @@ export interface MapPin {
   status: IssueStatus;
   confirmations: number;
   reportedBy: string;
+  reportedByMobile?: string;
+  reporterId?: string;
+  reporterPhone?: string;
   reportedAt: string;
   description: string;
   x: number;
@@ -40,12 +43,23 @@ export interface MapPin {
   districtId?: string;
   districtName?: string;
   wardName?: string;
+  ward?: string;
+  categoryIcon?: string;
   beforeImage: string;
   afterImage?: string;
   fieldNotes?: string;
   rejectionNote?: string;
   assignedTo?: string;
   assignedToId?: string;
+  assignedToMobile?: string;
+  assignedBy?: string;
+  assignedById?: string;
+  resolvedBy?: string;
+  resolvedById?: string;
+  dispatchToken?: string;
+  dispatchLink?: string;
+  dispatchNotes?: string;
+  dispatchedAt?: string;
   deadline?: string;           // ISO date string — authority-set SLA target
   assignedAt?: string;
   workStartedAt?: string;
@@ -61,11 +75,24 @@ export interface MapPin {
   completionDate?: string;
   isMine?: boolean;
   history?: HistoryEntry[];
+  comments?: IssueComment[];
+  // citizen post-resolution feedback
+  citizenRating?: number;        // 1-5 stars
+  citizenFeedback?: string;      // text feedback
+}
+
+export interface IssueComment {
+  id: string;
+  at: string;
+  by: string;
+  text: string;
 }
 
 export interface HistoryEntry {
   at: string;
   by: string;
+  empId?: string;
+  designation?: string;
   role: "citizen" | "subordinate" | "authority";
   action: string;
   note?: string;
@@ -89,26 +116,33 @@ export interface Reward {
   available: boolean;
 }
 
-// ─── Mock Ward 24 Issues ──────────────────────────────────────────────────────
+// Relative timestamp helpers so demo seed data stays fresh (hours / 1-3 days ago)
+const hoursAgo = (hours: number) =>
+  new Date(Date.now() - hours * 3_600_000).toISOString();
+const daysFromNow = (days: number) =>
+  new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
+
+// ─── Mock Ward 24 & Shivamogga Issues ─────────────────────────────────────────
 export const MOCK_ISSUES: MapPin[] = [
   {
     id: "1", ticketId: "#NGR-W24-8841", category: "pothole",
     title: "Deep Pothole on Bogadi Main Road",
     rootCause: "Heavy Rain Erosion", landmark: "Near Kuvempunagar Bus Stand",
     severity: "critical", priority: "critical_sla", status: "work_in_progress", confirmations: 11,
-    reportedBy: "Ramesh K.", reportedAt: "2024-07-01T09:30:00",
+    reportedBy: "Ramesh K.", reportedByMobile: "9876543210", reporterId: "cit_9876543210", reporterPhone: "9876543210",
+    reportedAt: hoursAgo(10),
     description: "Large pothole approximately 2ft wide blocking left lane near bus stand. Multiple two-wheelers have already fallen.",
     x: 310, y: 265, lat: 12.3098, lng: 76.6553,
     districtId: "mysuru", districtName: "Mysuru", wardName: "Ward 24 • Kuvempunagar",
     beforeImage: "https://images.unsplash.com/photo-1515162305285-0293e4767cc2?w=600&q=80",
     assignedTo: "Vikram S.", assignedToId: "MUN-JE-1042",
-    deadline: "2024-07-05", assignedAt: "2024-07-01T12:00:00",
-    workStartedAt: "2024-07-02T08:00:00",
-    isMine: true,
+    deadline: daysFromNow(2), assignedAt: hoursAgo(8),
+    workStartedAt: hoursAgo(6),
+    isMine: false,
     history: [
-      { at: "2024-07-01T09:30:00", by: "Ramesh K.", role: "citizen", action: "Issue reported" },
-      { at: "2024-07-01T12:00:00", by: "Ward Supervisor", role: "authority", action: "Assigned to Vikram S. — Priority: Critical SLA" },
-      { at: "2024-07-02T08:00:00", by: "Vikram S.", role: "subordinate", action: "Acknowledged & started work" },
+      { at: hoursAgo(10), by: "Ramesh K.", role: "citizen", action: "Issue reported" },
+      { at: hoursAgo(8), by: "Ward Supervisor", role: "authority", action: "Assigned to Vikram S. — Priority: Critical SLA" },
+      { at: hoursAgo(6), by: "Vikram S.", role: "subordinate", action: "Acknowledged & started work" },
     ],
   },
   {
@@ -116,17 +150,18 @@ export const MOCK_ISSUES: MapPin[] = [
     title: "Open Manhole Post Road Work",
     rootCause: "Improper Post-Repair Closing", landmark: "12th Cross, Kuvempunagar",
     severity: "high", priority: "urgent", status: "assigned", confirmations: 7,
-    reportedBy: "Suma D.", reportedAt: "2024-07-02T14:15:00",
-    description: "Drainage trench dug for pipe-laying left open without barricade for 3 days.",
+    reportedBy: "Suma D.", reportedByMobile: "9845000002", reporterId: "cit_9845000002", reporterPhone: "9845000002",
+    reportedAt: hoursAgo(18),
+    description: "Drainage trench dug for pipe-laying left open without barricade for 2 days.",
     x: 420, y: 310, lat: 12.3085, lng: 76.6580,
     districtId: "mysuru", districtName: "Mysuru", wardName: "Ward 24 • Kuvempunagar",
     beforeImage: "https://images.unsplash.com/photo-1558618666-fcd25c85cd64?w=600&q=80",
     assignedTo: "Vikram S.", assignedToId: "MUN-JE-1042",
-    deadline: "2024-07-06", assignedAt: "2024-07-02T16:00:00",
-    isMine: true,
+    deadline: daysFromNow(3), assignedAt: hoursAgo(14),
+    isMine: false,
     history: [
-      { at: "2024-07-02T14:15:00", by: "Suma D.", role: "citizen", action: "Issue reported" },
-      { at: "2024-07-02T16:00:00", by: "Ward Supervisor", role: "authority", action: "Assigned to Vikram S." },
+      { at: hoursAgo(18), by: "Suma D.", role: "citizen", action: "Issue reported" },
+      { at: hoursAgo(14), by: "Ward Supervisor", role: "authority", action: "Assigned to Vikram S." },
     ],
   },
   {
@@ -134,7 +169,8 @@ export const MOCK_ISSUES: MapPin[] = [
     title: "3 Consecutive Streetlights Non-Functional",
     rootCause: "Cable Fault", landmark: "Near Infosys Road Junction",
     severity: "high", priority: "urgent", status: "proof_uploaded", confirmations: 14,
-    reportedBy: "Arjun M.", reportedAt: "2024-06-28T20:00:00",
+    reportedBy: "Arjun M.", reportedByMobile: "9845000003", reporterId: "cit_9845000003", reporterPhone: "9845000003",
+    reportedAt: hoursAgo(32),
     description: "Street from 8th Cross to 10th Cross completely dark after 8pm. Safety hazard.",
     x: 540, y: 220, lat: 12.3140, lng: 76.6610,
     districtId: "mysuru", districtName: "Mysuru", wardName: "Ward 24 • Kuvempunagar",
@@ -142,31 +178,34 @@ export const MOCK_ISSUES: MapPin[] = [
     afterImage: "https://images.unsplash.com/photo-1558618047-f4f9b73e9d36?w=600&q=80",
     fieldNotes: "Replaced faulty cable junction at pole #12. All 3 lights restored and tested.",
     assignedTo: "Meena R.", assignedToId: "MUN-JE-2031",
-    deadline: "2024-07-03", assignedAt: "2024-06-29T09:00:00",
-    workStartedAt: "2024-06-29T14:00:00",
-    proofSubmittedAt: "2024-07-01T17:30:00",
+    deadline: daysFromNow(1), assignedAt: hoursAgo(26),
+    workStartedAt: hoursAgo(20),
+    proofSubmittedAt: hoursAgo(2),
     isMine: false,
     history: [
-      { at: "2024-06-28T20:00:00", by: "Arjun M.", role: "citizen", action: "Issue reported" },
-      { at: "2024-06-29T09:00:00", by: "Ward Supervisor", role: "authority", action: "Assigned to Meena R." },
-      { at: "2024-06-29T14:00:00", by: "Meena R.", role: "subordinate", action: "Work started" },
-      { at: "2024-07-01T17:30:00", by: "Meena R.", role: "subordinate", action: "Proof submitted — pending authority review" },
+      { at: hoursAgo(32), by: "Arjun M.", role: "citizen", action: "Issue reported" },
+      { at: hoursAgo(26), by: "Ward Supervisor", role: "authority", action: "Assigned to Meena R." },
+      { at: hoursAgo(20), by: "Meena R.", role: "subordinate", action: "Work started" },
+      { at: hoursAgo(2), by: "Meena R.", role: "subordinate", action: "Proof submitted — pending authority review" },
     ],
   },
   {
     id: "4", ticketId: "#NGR-W24-8650", category: "waste",
-    title: "Garbage Dump Overflowing — 4 Days",
+    title: "Garbage Dump Overflowing — 3 Days",
     rootCause: "Collection Vehicle Skipped Route", landmark: "Ward 24 Market, Kuvempunagar",
     severity: "high", priority: "normal", status: "resolved", confirmations: 22,
-    reportedBy: "Priya S.", reportedAt: "2024-06-25T08:00:00",
-    description: "Main market garbage bin overflowing for 4 consecutive days. Health hazard.",
+    reportedBy: "Priya S.", reportedByMobile: "9845000004", reporterId: "cit_9845000004", reporterPhone: "9845000004",
+    reportedAt: hoursAgo(68),
+    description: "Main market garbage bin overflowing for 3 consecutive days. Health hazard.",
     x: 350, y: 390, lat: 12.3062, lng: 76.6530,
     districtId: "mysuru", districtName: "Mysuru", wardName: "Ward 24 • Kuvempunagar",
     beforeImage: "https://images.unsplash.com/photo-1558618666-fcd25c85cd64?w=600&q=80",
     afterImage: "https://images.unsplash.com/photo-1558618047-f4f9b73e9d36?w=600&q=80",
     fieldNotes: "Cleared all accumulated waste. Arranged extra pickup schedule for next 2 weeks.",
-    assignedWorkers: 4, approvalDate: "2024-06-27", completionDate: "2024-06-29",
-    resolvedAt: "2024-06-29T16:00:00",
+    assignedWorkers: 4, approvalDate: daysFromNow(-2), completionDate: daysFromNow(-1),
+    resolvedAt: hoursAgo(22),
+    citizenRating: 5,
+    citizenFeedback: "Cleared promptly and area was sanitized.",
     isMine: false,
   },
   {
@@ -174,22 +213,25 @@ export const MOCK_ISSUES: MapPin[] = [
     title: "Traffic Circle Chokepoint — Illegal Parking",
     rootCause: "Illegal Parking", landmark: "Kuvempunagar Circle",
     severity: "medium", priority: "normal", status: "resolved", confirmations: 18,
-    reportedBy: "Ramesh K.", reportedAt: "2024-06-20T07:45:00",
+    reportedBy: "Ramesh K.", reportedByMobile: "9876543210", reporterId: "cit_9876543210", reporterPhone: "9876543210",
+    reportedAt: hoursAgo(70),
     description: "Commercial vehicles illegally parked inside the circle causing peak-hour gridlock.",
     x: 460, y: 160, lat: 12.3155, lng: 76.6498,
     districtId: "mysuru", districtName: "Mysuru", wardName: "Ward 24 • Kuvempunagar",
     beforeImage: "https://images.unsplash.com/photo-1486325212027-8081e485255e?w=600&q=80",
     afterImage: "https://images.unsplash.com/photo-1449824913935-59a10b8d2000?w=600&q=80",
-    assignedWorkers: 2, approvalDate: "2024-06-22", completionDate: "2024-06-24",
-    resolvedAt: "2024-06-24T14:00:00",
-    isMine: true,
+    assignedWorkers: 2, approvalDate: daysFromNow(-2), completionDate: daysFromNow(-1),
+    resolvedAt: hoursAgo(30),
+    citizenRating: 4,
+    isMine: false,
   },
   {
     id: "6", ticketId: "#NGR-W24-8821", category: "flyover",
     title: "Flyover Railing Structural Damage",
     rootCause: "Impact Damage from Heavy Vehicle", landmark: "Bogadi-Kuvempunagar Flyover",
     severity: "critical", priority: "critical_sla", status: "submitted", confirmations: 3,
-    reportedBy: "Kiran T.", reportedAt: "2024-07-03T11:00:00",
+    reportedBy: "Kiran T.", reportedByMobile: "9845000006", reporterId: "cit_9845000006", reporterPhone: "9845000006",
+    reportedAt: hoursAgo(3),
     description: "Concrete railing on south side of flyover has 2m section collapsed after truck collision.",
     x: 580, y: 340, lat: 12.3010, lng: 76.6620,
     districtId: "mysuru", districtName: "Mysuru", wardName: "Ward 24 • Kuvempunagar",
@@ -201,20 +243,21 @@ export const MOCK_ISSUES: MapPin[] = [
     title: "Cluster of Potholes Post-Monsoon",
     rootCause: "Bitumen Wash-Off", landmark: "Vijayanagar Extension Link Road",
     severity: "medium", priority: "normal", status: "reopened", confirmations: 9,
-    reportedBy: "Nisha P.", reportedAt: "2024-06-30T16:20:00",
+    reportedBy: "Nisha P.", reportedByMobile: "9845000007", reporterId: "cit_9845000007", reporterPhone: "9845000007",
+    reportedAt: hoursAgo(42),
     description: "Post-monsoon pothole cluster spanning 50m stretch near the water tank.",
     x: 240, y: 340, lat: 12.3072, lng: 76.6478,
     districtId: "mysuru", districtName: "Mysuru", wardName: "Ward 24 • Kuvempunagar",
     beforeImage: "https://images.unsplash.com/photo-1515162305285-0293e4767cc2?w=600&q=80",
     rejectionNote: "Patches look temporary and substandard. Proper bitumen resurfacing required over full 50m stretch. Please redo with correct grade material.",
     assignedTo: "Vikram S.", assignedToId: "MUN-JE-1042",
-    deadline: "2024-07-08",
+    deadline: daysFromNow(2), assignedAt: hoursAgo(36),
     isMine: false,
     history: [
-      { at: "2024-06-30T16:20:00", by: "Nisha P.", role: "citizen", action: "Issue reported" },
-      { at: "2024-07-01T10:00:00", by: "Ward Supervisor", role: "authority", action: "Assigned to Vikram S." },
-      { at: "2024-07-02T09:00:00", by: "Vikram S.", role: "subordinate", action: "Proof submitted" },
-      { at: "2024-07-02T14:00:00", by: "Ward Supervisor", role: "authority", action: "Proof rejected — inadequate repair" },
+      { at: hoursAgo(42), by: "Nisha P.", role: "citizen", action: "Issue reported" },
+      { at: hoursAgo(36), by: "Ward Supervisor", role: "authority", action: "Assigned to Vikram S." },
+      { at: hoursAgo(20), by: "Vikram S.", role: "subordinate", action: "Proof submitted" },
+      { at: hoursAgo(12), by: "Ward Supervisor", role: "authority", action: "Proof rejected — inadequate repair" },
     ],
   },
   {
@@ -222,16 +265,83 @@ export const MOCK_ISSUES: MapPin[] = [
     title: "Silt Blockage Causing Street Flooding",
     rootCause: "Silt Blockage", landmark: "5th Main, Behind Kuvempunagar Park",
     severity: "high", priority: "urgent", status: "proof_uploaded", confirmations: 16,
-    reportedBy: "Ramesh K.", reportedAt: "2024-06-26T12:00:00",
+    reportedBy: "Ramesh K.", reportedByMobile: "9876543210", reporterId: "cit_9876543210", reporterPhone: "9876543210",
+    reportedAt: hoursAgo(28),
     description: "Storm drain silted causing street flooding during rain. 3 houses affected.",
     x: 390, y: 450, lat: 12.3045, lng: 76.6558,
     districtId: "mysuru", districtName: "Mysuru", wardName: "Ward 24 • Kuvempunagar",
     beforeImage: "https://images.unsplash.com/photo-1558618666-fcd25c85cd64?w=600&q=80",
     afterImage: "https://images.unsplash.com/photo-1558618047-f4f9b73e9d36?w=600&q=80",
     fieldNotes: "De-silted 80m stretch of storm drain. Flow capacity restored. Recommend quarterly cleaning.",
-    assignedWorkers: 3, approvalDate: "2024-06-28",
-    proofSubmittedAt: "2024-06-29T15:00:00",
-    isMine: true,
+    assignedWorkers: 3, approvalDate: daysFromNow(-1),
+    proofSubmittedAt: hoursAgo(4),
+    isMine: false,
+  },
+  // ─── Mock Shivamogga Issues ──────────────────────────────────────────────────
+  {
+    id: "9", ticketId: "#NGR-SHV-4102", category: "pothole",
+    title: "Severe Road Cave-In on Nehru Nagar Main",
+    rootCause: "Heavy Rain Erosion", landmark: "Near Nehru Nagar Circle, Ward 22",
+    severity: "critical", priority: "critical_sla", status: "work_in_progress", confirmations: 9,
+    reportedBy: "Ramesh K.", reportedByMobile: "9876543210", reporterId: "cit_9876543210", reporterPhone: "9876543210",
+    reportedAt: hoursAgo(7),
+    description: "Deep road depression near Nehru Nagar Circle slowing morning bus and two-wheeler traffic.",
+    x: 340, y: 260, lat: 13.9284, lng: 75.5656,
+    districtId: "shivamogga", districtName: "Shivamogga", wardName: "Ward 22 • Nehru Nagar", ward: "Ward 22 • Nehru Nagar",
+    beforeImage: "https://images.unsplash.com/photo-1515162305285-0293e4767cc2?w=600&q=80",
+    assignedTo: "Suresh G.", assignedToId: "MCC-FLD-105",
+    deadline: daysFromNow(2), assignedAt: hoursAgo(5),
+    workStartedAt: hoursAgo(3),
+    isMine: false,
+    history: [
+      { at: hoursAgo(7), by: "Ramesh K.", role: "citizen", action: "Issue reported" },
+      { at: hoursAgo(5), by: "Shivamogga Supervisor", role: "authority", action: "Assigned to Suresh G. — Priority: Critical SLA" },
+    ],
+  },
+  {
+    id: "10", ticketId: "#NGR-SHV-4118", category: "streetlight",
+    title: "Nehru Nagar 4th Cross Streetlights Out",
+    rootCause: "Cable Fault", landmark: "4th Cross, Nehru Nagar",
+    severity: "high", priority: "urgent", status: "submitted", confirmations: 6,
+    reportedBy: "Ramesh K.", reportedByMobile: "9876543210", reporterId: "cit_9876543210", reporterPhone: "9876543210",
+    reportedAt: hoursAgo(2),
+    description: "Four consecutive LED poles unlit since yesterday evening creating visibility hazard.",
+    x: 290, y: 310, lat: 13.9273, lng: 75.5641,
+    districtId: "shivamogga", districtName: "Shivamogga", wardName: "Ward 22 • Nehru Nagar", ward: "Ward 22 • Nehru Nagar",
+    beforeImage: "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=600&q=80",
+    isMine: false,
+  },
+  {
+    id: "11", ticketId: "#NGR-SHV-4085", category: "drainage",
+    title: "Blocked Storm Drain Near Vinobanagar",
+    rootCause: "Silt Blockage", landmark: "100ft Road, Vinobanagar",
+    severity: "high", priority: "urgent", status: "assigned", confirmations: 12,
+    reportedBy: "Anitha M.", reportedByMobile: "9845000011", reporterId: "cit_9845000011", reporterPhone: "9845000011",
+    reportedAt: hoursAgo(14),
+    description: "Stormwater culvert silted causing water stagnation along the pedestrian stretch.",
+    x: 470, y: 210, lat: 13.9402, lng: 75.5754,
+    districtId: "shivamogga", districtName: "Shivamogga", wardName: "Ward 15 • Vinobanagar", ward: "Ward 15 • Vinobanagar",
+    beforeImage: "https://images.unsplash.com/photo-1558618666-fcd25c85cd64?w=600&q=80",
+    assignedTo: "Raju P.", assignedToId: "MCC-FLD-101",
+    deadline: daysFromNow(3), assignedAt: hoursAgo(11),
+    isMine: false,
+  },
+  {
+    id: "12", ticketId: "#NGR-SHV-4051", category: "waste",
+    title: "Sagar Road Market Waste Cleared",
+    rootCause: "Collection Vehicle Skipped Route", landmark: "Sagar Road Market Junction",
+    severity: "medium", priority: "normal", status: "resolved", confirmations: 10,
+    reportedBy: "Manoj K.", reportedByMobile: "9845000012", reporterId: "cit_9845000012", reporterPhone: "9845000012",
+    reportedAt: hoursAgo(52),
+    description: "Overflowing roadside waste bin near Sagar Road bus stop.",
+    x: 250, y: 380, lat: 13.9205, lng: 75.5608,
+    districtId: "shivamogga", districtName: "Shivamogga", wardName: "Ward 7 • Sagar Road", ward: "Ward 7 • Sagar Road",
+    beforeImage: "https://images.unsplash.com/photo-1558618666-fcd25c85cd64?w=600&q=80",
+    afterImage: "https://images.unsplash.com/photo-1558618047-f4f9b73e9d36?w=600&q=80",
+    fieldNotes: "Cleared waste and sanitized collection bay.",
+    completionDate: daysFromNow(-1), resolvedAt: hoursAgo(16),
+    citizenRating: 5,
+    isMine: false,
   },
 ];
 
@@ -351,19 +461,155 @@ export const ESCALATION_THRESHOLDS = [
   { confirmations: 10, newPriority: "critical_sla" as IssuePriority },
 ];
 
-// Subordinates list (for authority dispatch)
+export type FieldDepartment =
+  | "Road Maintenance"
+  | "Streetlight/Electrical"
+  | "Water Supply"
+  | "Sanitation/Drainage";
+
+export const FIELD_DEPARTMENTS: FieldDepartment[] = [
+  "Road Maintenance",
+  "Streetlight/Electrical",
+  "Water Supply",
+  "Sanitation/Drainage",
+];
+
+export const CATEGORY_TO_DEPARTMENTS: Record<IssueCategory, FieldDepartment[]> = {
+  pothole:     ["Road Maintenance"],
+  traffic:     ["Road Maintenance"],
+  flyover:     ["Road Maintenance"],
+  streetlight: ["Streetlight/Electrical"],
+  waste:       ["Sanitation/Drainage"],
+  drainage:    ["Sanitation/Drainage", "Water Supply"],
+};
+
+// Subordinates list (for authority dispatch & ward field staff roster)
 export interface Subordinate {
   id: string;
   name: string;
   empId: string;
+  mobile: string;
+  designation: string;
+  department: FieldDepartment;
   wardId: string;
+  wardName: string;
   activeCount: number;
+  rating: number;
+  isActive: boolean;
   avatar: string;
 }
 
 export const SUBORDINATES: Subordinate[] = [
-  { id: "sub1", name: "Vikram S.",  empId: "MUN-JE-1042", wardId: "mys_03", activeCount: 2, avatar: "VS" },
-  { id: "sub2", name: "Meena R.",   empId: "MUN-JE-2031", wardId: "mys_03", activeCount: 1, avatar: "MR" },
-  { id: "sub3", name: "Raju P.",    empId: "MUN-JE-3014", wardId: "mys_03", activeCount: 0, avatar: "RP" },
-  { id: "sub4", name: "Kavitha N.", empId: "MUN-JE-4007", wardId: "mys_03", activeCount: 3, avatar: "KN" },
+  {
+    id: "sub1",
+    name: "Vikram S.",
+    empId: "MUN-JE-1042",
+    mobile: "9880112244",
+    designation: "Senior Road & Civil Technician",
+    department: "Road Maintenance",
+    wardId: "mys_03",
+    wardName: "Ward 24 • Kuvempunagar",
+    activeCount: 2,
+    rating: 4.7,
+    isActive: true,
+    avatar: "VS",
+  },
+  {
+    id: "sub2",
+    name: "Meena R.",
+    empId: "MUN-JE-2031",
+    mobile: "9844776655",
+    designation: "Electrical & Streetlight Lineman",
+    department: "Streetlight/Electrical",
+    wardId: "mys_03",
+    wardName: "Ward 24 • Kuvempunagar",
+    activeCount: 1,
+    rating: 4.9,
+    isActive: true,
+    avatar: "MR",
+  },
+  {
+    id: "sub3",
+    name: "Raju P.",
+    empId: "MCC-FLD-101",
+    mobile: "9741223344",
+    designation: "Sanitation & Storm-Drain Lead",
+    department: "Sanitation/Drainage",
+    wardId: "mys_03",
+    wardName: "Ward 24 • Kuvempunagar",
+    activeCount: 0,
+    rating: 4.8,
+    isActive: true,
+    avatar: "RP",
+  },
+  {
+    id: "sub4",
+    name: "Kavitha N.",
+    empId: "MCC-FLD-102",
+    mobile: "9901887766",
+    designation: "Water & Valve Field Engineer",
+    department: "Water Supply",
+    wardId: "mys_03",
+    wardName: "Ward 24 • Kuvempunagar",
+    activeCount: 0,
+    rating: 4.6,
+    isActive: true,
+    avatar: "KN",
+  },
+  {
+    id: "sub5",
+    name: "Manjunath B.",
+    empId: "MCC-FLD-103",
+    mobile: "9845661122",
+    designation: "Bitumen & Asphalt Technician",
+    department: "Road Maintenance",
+    wardId: "mys_03",
+    wardName: "Ward 24 • Kuvempunagar",
+    activeCount: 0,
+    rating: 4.9,
+    isActive: true,
+    avatar: "MB",
+  },
+  {
+    id: "sub6",
+    name: "Deepak K.",
+    empId: "MCC-FLD-104",
+    mobile: "9886334455",
+    designation: "LED Fixture & Pole Specialist",
+    department: "Streetlight/Electrical",
+    wardId: "mys_03",
+    wardName: "Ward 24 • Kuvempunagar",
+    activeCount: 0,
+    rating: 4.5,
+    isActive: false,
+    avatar: "DK",
+  },
+  {
+    id: "sub7",
+    name: "Suresh G.",
+    empId: "MCC-FLD-105",
+    mobile: "9739556677",
+    designation: "Road & Culvert Supervisor",
+    department: "Road Maintenance",
+    wardId: "mys_02",
+    wardName: "Ward 10 • Bogadi",
+    activeCount: 0,
+    rating: 4.7,
+    isActive: true,
+    avatar: "SG",
+  },
+  {
+    id: "sub8",
+    name: "Lakshmi V.",
+    empId: "BBMP-FLD-201",
+    mobile: "9902445566",
+    designation: "Sanitation & Drainage Officer",
+    department: "Sanitation/Drainage",
+    wardId: "bng_03",
+    wardName: "Ward 11 • Jayanagar",
+    activeCount: 0,
+    rating: 4.8,
+    isActive: true,
+    avatar: "LV",
+  },
 ];

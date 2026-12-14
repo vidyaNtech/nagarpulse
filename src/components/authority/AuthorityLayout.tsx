@@ -1,11 +1,17 @@
 "use client";
 import { useState, useRef } from "react";
 import dynamic from "next/dynamic";
+import Link from "next/link";
 import { AnimatePresence, motion } from "framer-motion";
 import { useSession } from "@/lib/session";
-import { useIssues } from "@/lib/issueStore";
+import { useIssues, OfficerStamp, buildDispatchMessage } from "@/lib/issueStore";
+import { useNotifications } from "@/lib/notificationStore";
+import { maskMobile } from "@/lib/officialRoster";
+import { sendSmsViaApi } from "@/lib/smsClient";
+import SmsToast from "@/components/SmsToast";
 import { useRouter } from "next/navigation";
-import { MapPin as MapPinType, SUBORDINATES, IssuePriority } from "@/lib/mockData";
+import { MapPin as MapPinType, CATEGORY_TO_DEPARTMENTS, IssuePriority, Subordinate } from "@/lib/mockData";
+import FieldStaffPanel from "./FieldStaffPanel";
 import { CATEGORY_CONFIG, STATUS_CONFIG, SEVERITY_CONFIG } from "@/lib/categoryConfig";
 import { getSlaInfo, formatRemaining } from "@/lib/slaUtils";
 import SlaCountdown from "@/components/SlaCountdown";
@@ -15,7 +21,8 @@ import { MapFilters } from "@/components/dashboard/MapFilterBar";
 import {
   LogOut, Map as MapIcon, LayoutList, AlertTriangle, Clock, CheckCircle2,
   Users, X, Loader2, RefreshCw, ThumbsUp, ChevronLeft, ChevronRight,
-  Shield, ArrowLeft, TrendingUp, TrendingDown, Flame, Zap,
+  Shield, ArrowLeft, TrendingUp, TrendingDown, Flame, Zap, Smartphone, ExternalLink, Bell,
+  Star, Sparkles, UserCheck,
 } from "lucide-react";
 
 const LeafletMap = dynamic(() => import("@/components/dashboard/LeafletMap"), {
@@ -73,16 +80,63 @@ function BASlider({ before, after }: { before: string; after: string }) {
 }
 
 // ── Assign & Dispatch Drawer ──────────────────────────────────────────────────
-function AssignDrawer({ issue, onClose, authorityName }: {
-  issue: MapPinType; onClose: () => void; authorityName: string;
+function AssignDrawer({
+  issue,
+  onClose,
+  authorityStamp,
+  authorityWardName,
+  onOpenStaffManager,
+}: {
+  issue: MapPinType;
+  onClose: () => void;
+  authorityStamp: OfficerStamp;
+  authorityWardName: string;
+  onOpenStaffManager: () => void;
 }) {
-  const { assignIssue } = useIssues();
-  const [subId, setSubId]       = useState(issue.assignedToId ? SUBORDINATES.find(s => s.empId === issue.assignedToId)?.id ?? "" : "");
+  const { assignIssue, fieldStaff, getStaffActiveCount, getStaffRating, updateDispatchDelivery } = useIssues();
+
+  const targetDepts = CATEGORY_TO_DEPARTMENTS[issue.category];
+  const issueWard = issue.wardName ?? issue.ward ?? authorityWardName;
+
+  const activeWardStaff = fieldStaff.filter(
+    (s) => s.isActive && s.wardName === issueWard,
+  );
+  const deptMatchedStaff = activeWardStaff.filter((s) =>
+    targetDepts.includes(s.department),
+  );
+
+  const sortStaff = (list: Subordinate[]) =>
+    [...list].sort((a, b) => {
+      const aMatch = targetDepts.includes(a.department) ? 0 : 1;
+      const bMatch = targetDepts.includes(b.department) ? 0 : 1;
+      if (aMatch !== bMatch) return aMatch - bMatch;
+      const loadDiff = getStaffActiveCount(a.empId) - getStaffActiveCount(b.empId);
+      if (loadDiff !== 0) return loadDiff;
+      return getStaffRating(b) - getStaffRating(a);
+    });
+
+  const sortedMatched = sortStaff(deptMatchedStaff);
+  const sortedAllWard = sortStaff(
+    activeWardStaff.length > 0 ? activeWardStaff : fieldStaff.filter((s) => s.isActive),
+  );
+
+  const [showAllWard, setShowAllWard] = useState(sortedMatched.length === 0);
+  const candidatePool = showAllWard ? sortedAllWard : sortedMatched;
+  const recommendedId = sortedMatched[0]?.id ?? sortedAllWard[0]?.id ?? "";
+
+  const [subId, setSubId] = useState(() => {
+    if (issue.assignedToId) {
+      const curr = fieldStaff.find((s) => s.empId === issue.assignedToId && s.isActive);
+      if (curr) return curr.id;
+    }
+    return recommendedId;
+  });
   const [priority, setPriority] = useState<IssuePriority>(issue.priority ?? "normal");
   const [deadline, setDeadline] = useState(() => {
     const d = new Date(); d.setDate(d.getDate() + 3);
     return d.toISOString().slice(0, 10);
   });
+  const [instructions, setInstructions] = useState(issue.dispatchNotes ?? "");
   const [saving, setSaving] = useState(false);
 
   const catCfg = CATEGORY_CONFIG[issue.category];
@@ -90,10 +144,17 @@ function AssignDrawer({ issue, onClose, authorityName }: {
 
   const handleAssign = async () => {
     if (!subId) return;
-    const sub = SUBORDINATES.find(s => s.id === subId)!;
+    const sub = fieldStaff.find((s) => s.id === subId);
+    if (!sub) return;
     setSaving(true);
-    await new Promise(r => setTimeout(r, 600));
-    assignIssue(issue.id, sub, deadline, priority);
+    const record = assignIssue(issue.id, sub, deadline, priority, authorityStamp, instructions);
+    if (record) {
+      const origin = typeof window !== "undefined" ? window.location.origin : "";
+      const fullLink = `${origin}${record.magicLink}`;
+      const dispatchMessage = buildDispatchMessage(record, fullLink);
+      const smsRes = await sendSmsViaApi(sub.mobile, dispatchMessage);
+      updateDispatchDelivery(record.id, smsRes.simulated, dispatchMessage);
+    }
     setSaving(false);
     onClose();
   };
@@ -115,8 +176,8 @@ function AssignDrawer({ issue, onClose, authorityName }: {
         {/* Header */}
         <div className="flex items-center gap-3 px-5 py-4 bg-gradient-to-r from-amber-700 to-amber-800 text-white flex-shrink-0">
           <div className="flex-1 min-w-0">
-            <p className="font-bold text-base">Assign & Dispatch</p>
-            <p className="text-xs text-amber-200 mt-0.5 font-mono">{issue.ticketId}</p>
+            <p className="font-bold text-base">Assign &amp; Dispatch SMS</p>
+            <p className="text-xs text-amber-200 mt-0.5 font-mono">{issue.ticketId} · {targetDepts.join(" / ")}</p>
           </div>
           <button onClick={onClose} className="w-9 h-9 rounded-xl bg-white/10 flex items-center justify-center hover:bg-white/20 transition-colors flex-shrink-0">
             <X size={16} />
@@ -129,45 +190,122 @@ function AssignDrawer({ issue, onClose, authorityName }: {
             <div className="flex gap-2 flex-wrap mb-2">
               <span className="px-2.5 py-1 rounded-full text-xs font-semibold" style={{ color: catCfg.color, background: catCfg.bg }}>{catCfg.label}</span>
               <span className="px-2.5 py-1 rounded-full text-xs font-bold" style={{ color: sevCfg.color, background: sevCfg.bg }}>{sevCfg.label}</span>
+              <span className="px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-50 text-amber-800 border border-amber-200">
+                {targetDepts[0]}
+              </span>
             </div>
             <p className="text-sm font-bold text-slate-900 leading-snug">{issue.title}</p>
-            <p className="text-xs text-slate-500 mt-1">📍 {issue.landmark}</p>
+            <p className="text-xs text-slate-500 mt-1">📍 {issue.landmark} · {issueWard}</p>
             {issue.assignedTo && (
               <p className="text-xs text-blue-600 font-medium mt-1">Currently: {issue.assignedTo}</p>
             )}
           </div>
 
           <div className="p-4 space-y-5">
-            {/* Officer selection */}
+            {/* Smart Officer selection */}
             <div>
-              <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-2.5">Select Field Officer</label>
-              <div className="space-y-2">
-                {SUBORDINATES.map((sub) => {
-                  const load = sub.activeCount;
-                  const loadColor = load >= 3 ? "text-red-600" : load >= 1 ? "text-amber-600" : "text-emerald-600";
-                  const loadBg   = load >= 3 ? "bg-red-50 border-red-200" : load >= 1 ? "bg-amber-50 border-amber-200" : "bg-emerald-50 border-emerald-200";
-                  return (
-                    <button key={sub.id} type="button" onClick={() => setSubId(sub.id)}
-                      className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl border-2 transition-all text-left ${
-                        subId === sub.id ? "border-amber-500 bg-amber-50 shadow-sm" : "border-slate-200 bg-white hover:border-amber-200 hover:bg-amber-50/40"
-                      }`}>
-                      <div className="w-10 h-10 rounded-full bg-blue-100 flex items-center justify-center text-sm font-bold text-blue-700 flex-shrink-0">
-                        {sub.avatar}
-                      </div>
-                      <div className="flex-1 min-w-0">
-                        <p className="text-sm font-semibold text-slate-900">{sub.name}</p>
-                        <p className="text-xs text-slate-400 font-mono">{sub.empId}</p>
-                      </div>
-                      <span className={`text-xs font-bold px-2.5 py-1 rounded-full border ${loadBg} ${loadColor}`}>
-                        {sub.activeCount} active
-                      </span>
-                      {subId === sub.id && (
-                        <CheckCircle2 size={16} className="text-amber-600 flex-shrink-0" />
-                      )}
-                    </button>
-                  );
-                })}
+              <div className="flex items-center justify-between gap-2 mb-2.5 flex-wrap">
+                <label className="text-xs font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1.5">
+                  <UserCheck size={13} className="text-amber-600" />
+                  {showAllWard ? "All Active Ward Staff" : `Matched: ${targetDepts.join(" / ")}`}
+                </label>
+                <button
+                  type="button"
+                  onClick={() => setShowAllWard((v) => !v)}
+                  className="text-[11px] font-bold text-amber-700 hover:text-amber-900 underline"
+                >
+                  {showAllWard
+                    ? `Filter to ${targetDepts[0]} (${sortedMatched.length})`
+                    : `Show All Ward Staff (${sortedAllWard.length})`}
+                </button>
               </div>
+
+              {candidatePool.length === 0 ? (
+                <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-center space-y-2">
+                  <p className="text-xs font-semibold text-amber-900">
+                    No active field workers enrolled for {issueWard} in {targetDepts.join(" / ")}.
+                  </p>
+                  <div className="flex gap-2 justify-center">
+                    <button
+                      type="button"
+                      onClick={() => setShowAllWard(true)}
+                      className="px-3 py-1.5 rounded-lg bg-white border border-amber-300 text-xs font-bold text-amber-800 hover:bg-amber-100"
+                    >
+                      Show All Staff
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => { onClose(); onOpenStaffManager(); }}
+                      className="px-3 py-1.5 rounded-lg bg-amber-600 text-xs font-bold text-white hover:bg-amber-700"
+                    >
+                      + Enroll Field Officer
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {candidatePool.map((sub) => {
+                    const load = getStaffActiveCount(sub.empId);
+                    const rating = getStaffRating(sub);
+                    const isRecommended = sub.id === recommendedId;
+                    const isAvailable = load <= 1;
+                    const deptMatch = targetDepts.includes(sub.department);
+
+                    return (
+                      <button key={sub.id} type="button" onClick={() => setSubId(sub.id)}
+                        className={`w-full flex items-start gap-3 px-3.5 py-3 rounded-xl border-2 transition-all text-left ${
+                          subId === sub.id
+                            ? "border-amber-500 bg-amber-50 shadow-sm"
+                            : isRecommended
+                            ? "border-emerald-300 bg-emerald-50/30 hover:border-amber-300"
+                            : "border-slate-200 bg-white hover:border-amber-200 hover:bg-amber-50/40"
+                        }`}>
+                        <div className="w-10 h-10 rounded-full bg-blue-100 flex items-center justify-center text-sm font-bold text-blue-700 flex-shrink-0 mt-0.5">
+                          {sub.avatar}
+                        </div>
+                        <div className="flex-1 min-w-0 space-y-1">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <p className="text-sm font-bold text-slate-900">{sub.name}</p>
+                            {isRecommended && (
+                              <span className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-600 text-white">
+                                <Sparkles size={9} /> Recommended
+                              </span>
+                            )}
+                            {!deptMatch && (
+                              <span className="px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-500">
+                                {sub.department}
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-[11px] text-slate-500 truncate">{sub.designation}</p>
+                          <div className="flex items-center gap-2 flex-wrap text-[11px]">
+                            <span className="font-mono text-slate-500">{sub.empId}</span>
+                            <span className="font-mono text-slate-500">📱 {maskMobile(sub.mobile)}</span>
+                            <span className="inline-flex items-center gap-0.5 font-bold text-amber-600">
+                              <Star size={10} className="fill-amber-400 text-amber-500" /> {rating.toFixed(1)}
+                            </span>
+                          </div>
+                        </div>
+                        <div className="flex flex-col items-end gap-1 flex-shrink-0">
+                          <span className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full border ${
+                            isAvailable
+                              ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                              : "bg-amber-50 text-amber-700 border-amber-200"
+                          }`}>
+                            {isAvailable ? "Available" : "Busy"}
+                          </span>
+                          <span className="text-[11px] font-bold text-slate-600 tabular-nums">
+                            {load} active
+                          </span>
+                          {subId === sub.id && (
+                            <CheckCircle2 size={15} className="text-amber-600" />
+                          )}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
 
             {/* Priority */}
@@ -193,6 +331,20 @@ function AssignDrawer({ issue, onClose, authorityName }: {
               <input type="date" value={deadline} onChange={e => setDeadline(e.target.value)}
                 className="w-full px-4 py-3 bg-white border-2 border-slate-200 rounded-xl text-sm focus:outline-none focus:border-amber-400 transition-colors" />
             </div>
+
+            {/* Instructions for SMS dispatch */}
+            <div>
+              <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-2">
+                Field Instructions (Sent via SMS Magic Link)
+              </label>
+              <textarea
+                value={instructions}
+                onChange={(e) => setInstructions(e.target.value)}
+                rows={2}
+                placeholder="e.g., Inspect site, install safety cones, and upload geo-tagged completion photo…"
+                className="w-full px-4 py-2.5 bg-white border-2 border-slate-200 rounded-xl text-sm placeholder-slate-400 focus:outline-none focus:border-amber-400 resize-none transition-colors"
+              />
+            </div>
           </div>
         </div>
 
@@ -202,7 +354,7 @@ function AssignDrawer({ issue, onClose, authorityName }: {
           </button>
           <button onClick={handleAssign} disabled={!subId || saving}
             className="flex-1 flex items-center justify-center gap-2 py-3 bg-amber-600 text-white rounded-xl text-sm font-bold hover:bg-amber-700 disabled:opacity-40 disabled:cursor-not-allowed transition-colors shadow-sm">
-            {saving ? <><Loader2 size={15} className="animate-spin" /> Assigning…</> : <><Zap size={15} /> Dispatch</>}
+            {saving ? <><Loader2 size={15} className="animate-spin" /> Dispatching SMS…</> : <><Zap size={15} /> Assign &amp; Dispatch SMS</>}
           </button>
         </div>
       </motion.div>
@@ -211,8 +363,8 @@ function AssignDrawer({ issue, onClose, authorityName }: {
 }
 
 // ── Proof Review Modal ────────────────────────────────────────────────────────
-function ProofReview({ issue, onClose, authorityName }: {
-  issue: MapPinType; onClose: () => void; authorityName: string;
+function ProofReview({ issue, onClose, authorityStamp }: {
+  issue: MapPinType; onClose: () => void; authorityStamp: OfficerStamp;
 }) {
   const { approveProof, rejectProof } = useIssues();
   const [rejectNote, setRejectNote] = useState("");
@@ -225,7 +377,7 @@ function ProofReview({ issue, onClose, authorityName }: {
   const handleApprove = async () => {
     setActing(true);
     await new Promise(r => setTimeout(r, 700));
-    approveProof(issue.id, authorityName);
+    approveProof(issue.id, authorityStamp);
     setActing(false);
     onClose();
   };
@@ -234,7 +386,7 @@ function ProofReview({ issue, onClose, authorityName }: {
     if (!rejectNote.trim()) return;
     setActing(true);
     await new Promise(r => setTimeout(r, 700));
-    rejectProof(issue.id, rejectNote, authorityName);
+    rejectProof(issue.id, rejectNote, authorityStamp);
     setActing(false);
     onClose();
   };
@@ -364,13 +516,15 @@ function priorityAccent(issue: MapPinType): string {
 }
 
 // ── Issue Row ─────────────────────────────────────────────────────────────────
-function IssueRow({ issue, onAssign, onReview, onFocus, simOffset = 0 }: {
+function IssueRow({ issue, onAssign, onReview, onFocus, simOffset = 0, inJurisdiction = true }: {
   issue: MapPinType;
   onAssign: (i: MapPinType) => void;
   onReview: (i: MapPinType) => void;
   onFocus:  (i: MapPinType) => void;
   simOffset?: number;
+  inJurisdiction?: boolean;
 }) {
+  const [showAudit, setShowAudit] = useState(false);
   const catCfg  = CATEGORY_CONFIG[issue.category];
   const sevCfg  = SEVERITY_CONFIG[issue.severity];
   const statCfg = STATUS_CONFIG[issue.status];
@@ -378,6 +532,7 @@ function IssueRow({ issue, onAssign, onReview, onFocus, simOffset = 0 }: {
   const needsReview = issue.status === "proof_uploaded";
   const isReopened  = issue.status === "reopened";
   const canReassign = issue.status === "assigned" || issue.status === "work_in_progress";
+  const historyList = issue.history ?? [];
 
   return (
     <div className={`bg-white rounded-xl overflow-hidden border border-slate-200 hover:border-slate-300 hover:shadow-md transition-all ${priorityAccent(issue)}`}>
@@ -438,36 +593,128 @@ function IssueRow({ issue, onAssign, onReview, onFocus, simOffset = 0 }: {
         )}
 
         {/* Action buttons */}
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2 items-center">
           <button onClick={() => onFocus(issue)}
             className="flex items-center gap-1 px-3 py-1.5 bg-slate-100 text-slate-600 rounded-lg text-xs font-semibold hover:bg-slate-200 transition-colors">
             <MapIcon size={12} /> Map
           </button>
-          {needsAssign && (
-            <button onClick={() => onAssign(issue)}
-              className="flex items-center gap-1.5 px-3 py-1.5 bg-amber-600 text-white rounded-lg text-xs font-bold hover:bg-amber-700 transition-colors shadow-sm">
-              <Users size={12} /> Assign
+          {inJurisdiction ? (
+            <>
+              {needsAssign && (
+                <button onClick={() => onAssign(issue)}
+                  className="flex items-center gap-1.5 px-3 py-1.5 bg-amber-600 text-white rounded-lg text-xs font-bold hover:bg-amber-700 transition-colors shadow-sm">
+                  <Users size={12} /> Assign
+                </button>
+              )}
+              {needsReview && (
+                <button onClick={() => onReview(issue)}
+                  className="flex items-center gap-1.5 px-3 py-1.5 bg-blue-600 text-white rounded-lg text-xs font-bold hover:bg-blue-700 transition-colors shadow-sm">
+                  <CheckCircle2 size={12} /> Review Proof
+                </button>
+              )}
+              {canReassign && (
+                <button onClick={() => onAssign(issue)}
+                  className="flex items-center gap-1 px-3 py-1.5 bg-slate-600 text-white rounded-lg text-xs font-semibold hover:bg-slate-700 transition-colors">
+                  <RefreshCw size={12} /> Reassign
+                </button>
+              )}
+              {isReopened && (
+                <button onClick={() => onAssign(issue)}
+                  className="flex items-center gap-1 px-3 py-1.5 bg-orange-600 text-white rounded-lg text-xs font-bold hover:bg-orange-700 transition-colors shadow-sm">
+                  <RefreshCw size={12} /> Redispatch
+                </button>
+              )}
+            </>
+          ) : (
+            <span className="px-2.5 py-1 rounded-lg bg-slate-100 border border-slate-200 text-[11px] font-semibold text-slate-500">
+              🔒 Out of Jurisdiction ({issue.wardName ?? "Other Ward"})
+            </span>
+          )}
+
+          {historyList.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setShowAudit((v) => !v)}
+              className="ml-auto px-2.5 py-1 rounded-lg bg-slate-50 border border-slate-200 text-[11px] font-semibold text-slate-600 hover:bg-slate-100 transition-colors"
+            >
+              Audit Trail ({historyList.length}) {showAudit ? "▲" : "▼"}
             </button>
           )}
-          {needsReview && (
-            <button onClick={() => onReview(issue)}
-              className="flex items-center gap-1.5 px-3 py-1.5 bg-blue-600 text-white rounded-lg text-xs font-bold hover:bg-blue-700 transition-colors shadow-sm">
-              <CheckCircle2 size={12} /> Review Proof
-            </button>
-          )}
-          {canReassign && (
-            <button onClick={() => onAssign(issue)}
-              className="flex items-center gap-1 px-3 py-1.5 bg-slate-600 text-white rounded-lg text-xs font-semibold hover:bg-slate-700 transition-colors">
-              <RefreshCw size={12} /> Reassign
-            </button>
-          )}
-          {isReopened && (
-            <button onClick={() => onAssign(issue)}
-              className="flex items-center gap-1 px-3 py-1.5 bg-orange-600 text-white rounded-lg text-xs font-bold hover:bg-orange-700 transition-colors shadow-sm">
-              <RefreshCw size={12} /> Redispatch
-            </button>
+          {issue.dispatchLink && (
+            <>
+              <Link
+                href={issue.dispatchLink}
+                className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-50 border border-blue-200 text-[11px] font-bold text-blue-700 hover:bg-blue-100 transition-colors"
+                title="Preview Subordinate Mobile Magic-Link Task Card"
+              >
+                <Smartphone size={11} /> Preview Field Task <ExternalLink size={10} />
+              </Link>
+              {issue.assignedToMobile && (
+                <a
+                  href={`https://wa.me/91${issue.assignedToMobile.replace(/\D/g, "").slice(-10)}?text=${encodeURIComponent(
+                    buildDispatchMessage(
+                      {
+                        ticketId: issue.ticketId,
+                        category: issue.category,
+                        landmark: issue.landmark,
+                        wardName: issue.wardName ?? "Ward 24 • Kuvempunagar",
+                        deadline: issue.deadline ?? "",
+                        instructions: issue.dispatchNotes,
+                      },
+                      `${typeof window !== "undefined" ? window.location.origin : ""}${issue.dispatchLink}`,
+                    ),
+                  )}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-[11px] font-bold text-emerald-700 hover:bg-emerald-100 transition-colors"
+                  title="Send Task Link via WhatsApp"
+                >
+                  WhatsApp <ExternalLink size={10} />
+                </a>
+              )}
+            </>
           )}
         </div>
+
+        {/* Stamped Resolution / Assignment Summary */}
+        {(issue.resolvedBy || issue.assignedBy) && (
+          <div className="mt-2.5 flex flex-wrap gap-2 text-[11px] text-slate-600 bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5">
+            {issue.assignedBy && (
+              <span>
+                Dispatched by <strong>{issue.assignedBy}</strong>
+                {issue.assignedById && <span className="font-mono text-slate-500"> [{issue.assignedById}]</span>}
+              </span>
+            )}
+            {issue.resolvedBy && (
+              <span>
+                · Approved &amp; Closed by <strong>{issue.resolvedBy}</strong>
+                {issue.resolvedById && <span className="font-mono text-emerald-700"> [{issue.resolvedById}]</span>}
+              </span>
+            )}
+          </div>
+        )}
+
+        {/* Expandable Security Audit Trail */}
+        {showAudit && historyList.length > 0 && (
+          <div className="mt-2.5 pt-2.5 border-t border-slate-100 space-y-1.5">
+            {historyList.map((entry, idx) => (
+              <div key={idx} className="text-[11px] text-slate-600 flex items-start justify-between gap-2 bg-slate-50 rounded-lg px-2.5 py-1.5">
+                <div className="min-w-0">
+                  <p className="font-semibold text-slate-800">
+                    {entry.by}
+                    {entry.empId && <span className="ml-1 font-mono text-amber-700">[{entry.empId}]</span>}
+                    {entry.designation && <span className="ml-1 text-slate-500">· {entry.designation}</span>}
+                  </p>
+                  <p className="text-slate-600">{entry.action}</p>
+                  {entry.note && <p className="text-slate-500 italic mt-0.5">{entry.note}</p>}
+                </div>
+                <span className="text-[10px] font-mono text-slate-400 flex-shrink-0">
+                  {new Date(entry.at).toLocaleString("en-IN", { dateStyle: "short", timeStyle: "short" })}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );
@@ -476,15 +723,37 @@ function IssueRow({ issue, onAssign, onReview, onFocus, simOffset = 0 }: {
 // ── Main Authority Layout ─────────────────────────────────────────────────────
 export default function AuthorityLayout() {
   const { user, logout } = useSession();
-  const { issues } = useIssues();
+  const { issues, fieldStaff, getStaffActiveCount, latestDispatch, clearLatestDispatch } = useIssues();
+  const { forCitizen, markRead } = useNotifications();
   const router = useRouter();
+  const authorityNotifs = forCitizen("authority").filter((n) => !n.read);
 
-  const [view,         setView]         = useState<"triage" | "map">("triage");
+  const [view,         setView]         = useState<"triage" | "map" | "staff">("triage");
   const [filterStatus, setFilterStatus] = useState("all");
+  const [jurisdictionScope, setJurisdictionScope] = useState<"mine" | "all">("mine");
   const [assignTarget, setAssignTarget] = useState<MapPinType | null>(null);
   const [reviewTarget, setReviewTarget] = useState<MapPinType | null>(null);
   const [flyTarget,    setFlyTarget]    = useState<{ lat: number; lng: number; zoom: number } | null>(null);
   const [simOffset,    setSimOffset]    = useState(0);
+
+  const authorityStamp: OfficerStamp = {
+    name: user?.name ?? "Ward Supervisor",
+    empId: user?.empId,
+    designation: user?.designation,
+  };
+
+  const authorizedWards = user?.assignedWards?.length
+    ? user.assignedWards
+    : user?.wardName
+    ? [user.wardName]
+    : [];
+
+  const isInJurisdiction = (issue: MapPinType) =>
+    authorizedWards.length === 0 || authorizedWards.includes(issue.wardName ?? issue.ward ?? "");
+
+  const scopedIssues = jurisdictionScope === "mine"
+    ? issues.filter(isInJurisdiction)
+    : issues;
 
   const handleAdvanceSim  = (ms: number) => setSimOffset(p => p + ms);
   const handleResetSim    = () => setSimOffset(0);
@@ -492,11 +761,11 @@ export default function AuthorityLayout() {
   const handleLogout = () => { logout(); router.replace("/"); };
 
   // ── KPI calculations ──────────────────────────────────────────────────────
-  const unassigned    = issues.filter(i => i.status === "submitted").length;
-  const atRisk        = issues.filter(i => { const s = getSlaInfo(i, simOffset); return s && (s.status === "at_risk" || s.status === "breached"); }).length;
-  const pendingReview = issues.filter(i => i.status === "proof_uploaded").length;
-  const resolved      = issues.filter(i => i.status === "resolved").length;
-  const resolutionRate = issues.length > 0 ? Math.round((resolved / issues.length) * 100) : 0;
+  const unassigned    = scopedIssues.filter(i => i.status === "submitted").length;
+  const atRisk        = scopedIssues.filter(i => { const s = getSlaInfo(i, simOffset); return s && (s.status === "at_risk" || s.status === "breached"); }).length;
+  const pendingReview = scopedIssues.filter(i => i.status === "proof_uploaded").length;
+  const resolved      = scopedIssues.filter(i => i.status === "resolved").length;
+  const resolutionRate = scopedIssues.length > 0 ? Math.round((resolved / scopedIssues.length) * 100) : 0;
 
   type KpiKey = "submitted" | "at_risk" | "proof_uploaded" | "resolved";
   const KPIs: { label: string; count: number; key: KpiKey; color: string; activeCls: string; icon: React.ReactNode; suffix?: string }[] = [
@@ -507,7 +776,7 @@ export default function AuthorityLayout() {
   ];
 
   // ── Filtered + sorted issue list ──────────────────────────────────────────
-  const displayIssues = issues
+  const displayIssues = scopedIssues
     .filter(i => {
       if (filterStatus === "all")           return true;
       if (filterStatus === "submitted")     return i.status === "submitted";
@@ -545,12 +814,29 @@ export default function AuthorityLayout() {
           </span>
         </div>
 
-        {/* Role badge */}
-        <div className="flex items-center gap-1.5 bg-white/[0.1] border border-white/20 rounded-full px-3 py-1.5 ml-1">
-          <Shield size={12} className="text-amber-300 flex-shrink-0" />
-          <span className="text-xs font-semibold text-white/90 whitespace-nowrap">
-            🏛 {user?.name ?? "Ward Supervisor"} · {user?.wardName}
-          </span>
+        {/* Verified Official Badge, Designation & Jurisdiction Lock */}
+        <div className="flex items-center gap-2 bg-white/[0.1] border border-white/20 rounded-xl px-3 py-1.5 ml-1 min-w-0">
+          <Shield size={13} className="text-amber-300 flex-shrink-0" />
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <span className="text-xs font-bold text-white whitespace-nowrap truncate">
+                {user?.name ?? "Ward Supervisor"}
+              </span>
+              {user?.empId && (
+                <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-amber-400/20 text-amber-200 border border-amber-300/30">
+                  {user.empId}
+                </span>
+              )}
+              {user?.designation && (
+                <span className="hidden md:inline text-[11px] text-amber-100/90 font-medium">
+                  · {user.designation}
+                </span>
+              )}
+            </div>
+            <p className="text-[10px] text-emerald-200 font-semibold truncate">
+              🔒 Jurisdiction Lock: {user?.wardName}{user?.department ? ` · ${user.department}` : ""}
+            </p>
+          </div>
         </div>
 
         <div className="flex-1" />
@@ -560,6 +846,10 @@ export default function AuthorityLayout() {
           <button onClick={() => setView("triage")}
             className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${view === "triage" ? "bg-white/20 text-white" : "text-amber-200 hover:text-white"}`}>
             <LayoutList size={13} /> Triage
+          </button>
+          <button onClick={() => setView("staff")}
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${view === "staff" ? "bg-white/20 text-white" : "text-amber-200 hover:text-white"}`}>
+            <Users size={13} /> Field Staff
           </button>
           <button onClick={() => setView("map")}
             className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${view === "map" ? "bg-white/20 text-white" : "text-amber-200 hover:text-white"}`}>
@@ -580,6 +870,46 @@ export default function AuthorityLayout() {
 
       {simOffset > 0 && (
         <TimeDemoBar simOffset={simOffset} onAdvance={handleAdvanceSim} onReset={handleResetSim} />
+      )}
+
+      {/* Automated SMS / WhatsApp Field Dispatch Alert Toast */}
+      {latestDispatch && (
+        <SmsToast
+          key={latestDispatch.id}
+          dispatch={latestDispatch}
+          onDismiss={clearLatestDispatch}
+        />
+      )}
+
+      {/* Live Proof-Submitted Alert Banner for Authority */}
+      {authorityNotifs.length > 0 && (
+        <div className="bg-blue-50 border-b border-blue-200 px-4 py-2 flex items-center justify-between gap-2 flex-shrink-0">
+          <div className="flex items-center gap-2 text-xs text-blue-900 font-semibold min-w-0">
+            <Bell size={13} className="text-blue-600 flex-shrink-0" />
+            <span className="truncate">{authorityNotifs[0].message}</span>
+          </div>
+          <div className="flex items-center gap-2 flex-shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                const target = issues.find((i) => i.id === authorityNotifs[0].issueId);
+                markRead(authorityNotifs[0].id);
+                if (target) setReviewTarget(target);
+              }}
+              className="px-2.5 py-1 rounded-lg bg-blue-600 text-white text-xs font-bold hover:bg-blue-700 transition-colors"
+            >
+              Review Proof
+            </button>
+            <button
+              type="button"
+              onClick={() => markRead(authorityNotifs[0].id)}
+              className="text-blue-400 hover:text-blue-700"
+              aria-label="Dismiss alert"
+            >
+              <X size={13} />
+            </button>
+          </div>
+        </div>
       )}
 
       {view === "triage" ? (
@@ -607,42 +937,73 @@ export default function AuthorityLayout() {
             })}
           </div>
 
-          {/* ── Officer workload ── */}
-          <div className="flex-shrink-0 flex gap-2 px-3 py-2 bg-white border-b border-slate-200 overflow-x-auto">
-            <span className="text-xs font-bold text-slate-400 uppercase tracking-wide flex-shrink-0 self-center">Officers</span>
-            {SUBORDINATES.map(sub => {
-              const load = sub.activeCount;
-              return (
-                <div key={sub.id}
-                  className={`flex items-center gap-2 px-3 py-1.5 rounded-xl border text-xs font-semibold flex-shrink-0 ${
-                    load >= 3 ? "bg-red-50 border-red-200 text-red-700" :
-                    load >= 1 ? "bg-amber-50 border-amber-200 text-amber-700" :
-                    "bg-emerald-50 border-emerald-200 text-emerald-700"
-                  }`}>
-                  <span className="w-6 h-6 rounded-full bg-blue-100 flex items-center justify-center text-xs font-bold text-blue-700">{sub.avatar}</span>
-                  <span>{sub.name.split(" ")[0]}</span>
-                  <span className="font-black tabular-nums">{load}</span>
-                  {load >= 3 && <TrendingDown size={11} />}
-                </div>
-              );
-            })}
+          {/* ── Officer workload (live ward roster) ── */}
+          <div className="flex-shrink-0 flex gap-2 px-3 py-2 bg-white border-b border-slate-200 overflow-x-auto items-center">
+            <span className="text-xs font-bold text-slate-400 uppercase tracking-wide flex-shrink-0">Ward Staff</span>
+            {fieldStaff
+              .filter((sub) => authorizedWards.length === 0 || authorizedWards.includes(sub.wardName))
+              .map((sub) => {
+                const load = getStaffActiveCount(sub.empId);
+                return (
+                  <div key={sub.id}
+                    className={`flex items-center gap-2 px-3 py-1.5 rounded-xl border text-xs font-semibold flex-shrink-0 ${
+                      !sub.isActive ? "bg-slate-50 border-slate-200 text-slate-400 opacity-75" :
+                      load >= 2 ? "bg-amber-50 border-amber-200 text-amber-700" :
+                      "bg-emerald-50 border-emerald-200 text-emerald-700"
+                    }`}>
+                    <span className="w-6 h-6 rounded-full bg-blue-100 flex items-center justify-center text-xs font-bold text-blue-700">{sub.avatar}</span>
+                    <span>{sub.name.split(" ")[0]}</span>
+                    <span className="font-black tabular-nums">{sub.isActive ? load : "Off"}</span>
+                    {load >= 3 && <TrendingDown size={11} />}
+                  </div>
+                );
+              })}
+            <button
+              type="button"
+              onClick={() => setView("staff")}
+              className="ml-auto px-2.5 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-xs font-bold text-amber-800 hover:bg-amber-100 transition-colors flex-shrink-0"
+            >
+              Manage Staff →
+            </button>
           </div>
 
           {/* ── Issue list ── */}
           <div className="flex-1 overflow-y-auto">
-            <div className="flex items-center justify-between px-4 py-2.5 sticky top-0 bg-slate-50/95 backdrop-blur-sm border-b border-slate-100 z-10">
+            <div className="flex items-center justify-between px-4 py-2.5 sticky top-0 bg-slate-50/95 backdrop-blur-sm border-b border-slate-100 z-10 gap-2 flex-wrap">
               <p className="text-xs font-bold text-slate-500 uppercase tracking-wide">
                 {displayIssues.length} issues
                 {filterStatus !== "all" && (
                   <span className="ml-2 text-amber-600 normal-case font-semibold">— filtered</span>
                 )}
               </p>
-              {filterStatus !== "all" && (
-                <button onClick={() => setFilterStatus("all")}
-                  className="text-xs text-slate-500 hover:text-slate-800 font-semibold flex items-center gap-1">
-                  <X size={11} /> Clear
-                </button>
-              )}
+              <div className="flex items-center gap-2">
+                <div className="flex bg-slate-200/70 rounded-lg p-0.5 text-[11px] font-semibold">
+                  <button
+                    type="button"
+                    onClick={() => setJurisdictionScope("mine")}
+                    className={`px-2.5 py-1 rounded-md transition-colors ${
+                      jurisdictionScope === "mine" ? "bg-white text-slate-900 shadow-sm" : "text-slate-600"
+                    }`}
+                  >
+                    🔒 My Jurisdiction
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setJurisdictionScope("all")}
+                    className={`px-2.5 py-1 rounded-md transition-colors ${
+                      jurisdictionScope === "all" ? "bg-white text-slate-900 shadow-sm" : "text-slate-600"
+                    }`}
+                  >
+                    All Wards (Read-Only Outside)
+                  </button>
+                </div>
+                {filterStatus !== "all" && (
+                  <button onClick={() => setFilterStatus("all")}
+                    className="text-xs text-slate-500 hover:text-slate-800 font-semibold flex items-center gap-1">
+                    <X size={11} /> Clear
+                  </button>
+                )}
+              </div>
             </div>
 
             {displayIssues.length === 0 ? (
@@ -657,6 +1018,7 @@ export default function AuthorityLayout() {
               <div className="p-3 space-y-2.5">
                 {displayIssues.map(issue => (
                   <IssueRow key={issue.id} issue={issue} simOffset={simOffset}
+                    inJurisdiction={isInJurisdiction(issue)}
                     onAssign={i => setAssignTarget(i)}
                     onReview={i => setReviewTarget(i)}
                     onFocus={i => { setFlyTarget({ lat: i.lat, lng: i.lng, zoom: 16 }); setView("map"); }} />
@@ -665,6 +1027,12 @@ export default function AuthorityLayout() {
             )}
           </div>
         </div>
+      ) : view === "staff" ? (
+        <FieldStaffPanel
+          authorityWardId={user?.wardId ?? "mys_03"}
+          authorityWardName={user?.wardName ?? "Ward 24 • Kuvempunagar"}
+          assignedWards={authorizedWards}
+        />
       ) : (
         /* ── Map view ── */
         <div className="flex flex-col flex-1 overflow-hidden">
@@ -678,9 +1046,10 @@ export default function AuthorityLayout() {
             </button>
           </div>
           <div className="flex-1 min-h-0">
-            <LeafletMap issues={issues} filters={mapFilters} flyTarget={flyTarget}
+            <LeafletMap issues={scopedIssues} filters={mapFilters} flyTarget={flyTarget}
               onPinClick={i => {
                 setFlyTarget({ lat: i.lat, lng: i.lng, zoom: 16 });
+                if (!isInJurisdiction(i)) return;
                 if (i.status === "proof_uploaded") setReviewTarget(i);
                 else if (i.status === "submitted") setAssignTarget(i);
               }} />
@@ -691,14 +1060,16 @@ export default function AuthorityLayout() {
       {/* ── Drawers & Modals ── */}
       <AnimatePresence>
         {assignTarget && (
-          <AssignDrawer issue={assignTarget} authorityName={user?.name ?? "Ward Supervisor"}
+          <AssignDrawer issue={assignTarget} authorityStamp={authorityStamp}
+            authorityWardName={user?.wardName ?? "Ward 24 • Kuvempunagar"}
+            onOpenStaffManager={() => setView("staff")}
             onClose={() => setAssignTarget(null)} />
         )}
       </AnimatePresence>
 
       <AnimatePresence>
         {reviewTarget && (
-          <ProofReview issue={reviewTarget} authorityName={user?.name ?? "Ward Supervisor"}
+          <ProofReview issue={reviewTarget} authorityStamp={authorityStamp}
             onClose={() => setReviewTarget(null)} />
         )}
       </AnimatePresence>
