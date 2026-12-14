@@ -1,5 +1,6 @@
 import { IssueCategory, MapPin } from "./mockData";
 import { KARNATAKA_DISTRICTS, resolveDistrictFromLatLng, District, Ward } from "./karnatakaData";
+import { analyzeCivicIssueWithAI, extractWardNumber } from "./aiAnalyzer";
 
 export const CATEGORY_ICON_META: Record<IssueCategory, { icon: string; symbol: string }> = {
   pothole:     { icon: "AlertTriangle", symbol: "⚠" },
@@ -185,6 +186,7 @@ export function normalizeNewIssue(issue: MapPin, existingIssues: MapPin[]): MapP
   const loc = normalizeWardAndDistrict({
     districtId: issue.districtId,
     districtName: issue.districtName,
+    wardId: issue.wardId,
     wardName: issue.wardName ?? issue.ward,
     ward: issue.ward,
     landmark: issue.landmark,
@@ -223,9 +225,28 @@ export function normalizeNewIssue(issue: MapPin, existingIssues: MapPin[]): MapP
     y,
     districtId: loc.districtId,
     districtName: loc.districtName,
+    wardId: loc.wardId,
+    wardNumber: extractWardNumber(loc.wardName),
     wardName: loc.wardName,
     ward: loc.wardName,
     landmark: issue.landmark?.trim() || loc.wardName,
     reportedAt: issue.reportedAt || new Date().toISOString(),
+    aiAnalysis:
+      issue.aiAnalysis ??
+      analyzeCivicIssueWithAI({
+        image: issue.beforeImage,
+        title: issue.title,
+        description: issue.description,
+        category,
+        severity: issue.severity,
+        rootCause: issue.rootCause,
+        districtName: loc.districtName,
+        wardName: loc.wardName,
+        landmark: issue.landmark?.trim() || loc.wardName,
+        lat: coords.lat,
+        lng: coords.lng,
+        confirmations: issue.confirmations,
+        claimedExpenseInr: issue.claimedExpenseInr,
+      }),
   };
 }

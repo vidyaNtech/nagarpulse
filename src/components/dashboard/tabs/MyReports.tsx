@@ -1,7 +1,7 @@
 "use client";
 import { useState, useEffect } from "react";
 import { motion } from "framer-motion";
-import { Check, Eye, Volume2, RotateCcw } from "lucide-react";
+import { Check, Eye, Volume2, RotateCcw, Trash2, Sparkles } from "lucide-react";
 import { MapPin as MapPinType, STATUS_STAGES, IssueStatus } from "@/lib/mockData";
 import { STATUS_CONFIG, CATEGORY_CONFIG, SEVERITY_CONFIG } from "@/lib/categoryConfig";
 import { MapFilters, isFilterDirty, clearIssueFiltersKeepingCity } from "@/lib/issueFilters";
@@ -15,14 +15,13 @@ interface Props {
   onFiltersChange?: (f: MapFilters) => void;
   onViewResolved: (issue: MapPinType) => void;
   onPinFocus: (issue: MapPinType) => void;
+  onDelete?: (id: string) => void;
 }
 
-// Map every IssueStatus onto a workflow stage so the stepper never breaks:
-// reopened counts as rework after "Work Started"; pending_approval rides the
-// proof stage until authority signs off.
+// Map every IssueStatus onto a workflow stage cleanly
 function StageIndex(status: IssueStatus): number {
   const map: Partial<Record<IssueStatus, string>> = {
-    pending_approval: "proof_uploaded",
+    under_inspection: "assigned",
     reopened: "work_in_progress",
   };
   const stageKey = map[status] ?? status;
@@ -88,8 +87,10 @@ export default function MyReports({
   onFiltersChange,
   onViewResolved,
   onPinFocus,
+  onDelete,
 }: Props) {
   const [expanded, setExpanded] = useState<string | null>(selectedIssueId ?? issues[0]?.id ?? null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   useEffect(() => {
     if (selectedIssueId && issues.some((i) => i.id === selectedIssueId)) {
@@ -208,13 +209,25 @@ export default function MyReports({
 
                 <WorkflowStepper status={issue.status} />
 
+                {issue.aiAnalysis && (
+                  <div className="mt-2.5 flex items-center justify-between gap-2 bg-indigo-50 border border-indigo-200 rounded-lg px-2.5 py-1.5 text-[11px] text-indigo-900">
+                    <span className="flex items-center gap-1 font-semibold">
+                      <Sparkles size={11} className="text-indigo-600" />
+                      AI Est: ₹{issue.aiAnalysis.estimatedTotalCostInr.toLocaleString("en-IN")} · {issue.aiAnalysis.workforce.totalWorkers} workers
+                    </span>
+                    <span className="font-mono text-[10px] text-indigo-600">
+                      Ward #{issue.aiAnalysis.locationBreakdown.wardNumber}
+                    </span>
+                  </div>
+                )}
+
                 {isReopenedCtx && (
                   <p className="mt-2 text-xs font-bold text-orange-700 bg-orange-50 border border-orange-200 rounded-lg px-2.5 py-1.5">
                     ↩ Returned for rework — authority asked for correction{issue.rejectionNote ? `: ${issue.rejectionNote}` : ""}
                   </p>
                 )}
 
-                <div className="mt-3 flex gap-2">
+                <div className="mt-3 flex gap-2 flex-wrap">
                   {/* Speak status */}
                   <button
                     onClick={() => speakStatus(issue.title, issue.status, "en")}
@@ -229,17 +242,58 @@ export default function MyReports({
                     onClick={() => onPinFocus(issue)}
                     className="flex-1 flex items-center justify-center gap-1.5 py-2 bg-slate-100 text-slate-700 rounded-xl text-xs font-semibold hover:bg-slate-200 transition-colors"
                   >
-                    <Eye size={13} /> Show on Map
+                    <Eye size={13} /> Map
                   </button>
 
-                  {issue.status === "resolved" || issue.status === "proof_uploaded" ? (
-                    <button
-                      onClick={() => onViewResolved(issue)}
-                      className="flex-1 flex items-center justify-center gap-1.5 py-2 bg-emerald-600 text-white rounded-xl text-xs font-semibold hover:bg-emerald-700 transition-colors"
-                    >
-                      <Eye size={13} /> View Proof
-                    </button>
-                  ) : null}
+                  {/* Details / Triple Sign-Off Modal */}
+                  <button
+                    onClick={() => onViewResolved(issue)}
+                    className={`flex-1 flex items-center justify-center gap-1.5 py-2 rounded-xl text-xs font-semibold transition-colors ${
+                      issue.status === "pending_approval"
+                        ? "bg-emerald-600 text-white hover:bg-emerald-700"
+                        : "bg-indigo-50 text-indigo-700 border border-indigo-200 hover:bg-indigo-100"
+                    }`}
+                  >
+                    <Eye size={13} />
+                    {issue.status === "pending_approval" ? "Verify & Close" : "Details & AI"}
+                  </button>
+
+                  {/* Delete Report for non-closed owned reports */}
+                  {onDelete && issue.status !== "resolved" && (
+                    confirmDeleteId === issue.id ? (
+                      <div className="w-full flex items-center justify-between gap-2 bg-red-50 border border-red-200 rounded-xl px-3 py-2">
+                        <span className="text-[11px] font-bold text-red-800">Delete this report?</span>
+                        <div className="flex gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteId(null)}
+                            className="px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-xs font-semibold text-slate-600"
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onDelete(issue.id);
+                              setConfirmDeleteId(null);
+                            }}
+                            className="px-2.5 py-1 rounded-lg bg-red-600 text-white text-xs font-bold hover:bg-red-700"
+                          >
+                            Confirm
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteId(issue.id)}
+                        className="flex items-center justify-center gap-1 px-2.5 py-2 bg-red-50 border border-red-200 text-red-700 rounded-xl text-xs font-semibold hover:bg-red-100 transition-colors"
+                        title="Delete Report"
+                      >
+                        <Trash2 size={13} /> Delete
+                      </button>
+                    )
+                  )}
                 </div>
               </div>
             )}

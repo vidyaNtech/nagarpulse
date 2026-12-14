@@ -50,7 +50,7 @@ export default function DashboardHeader({ onReport, civicScore: civicScoreProp, 
   const [bellOpen, setBellOpen] = useState(false);
   const bellRef = useRef<HTMLDivElement>(null);
 
-  const mobile = user?.mobile ?? "9876543210";
+  const mobile = user?.mobile ?? "";
   const myNotifs = forCitizen(mobile);
   const unread = unreadCount(mobile);
 

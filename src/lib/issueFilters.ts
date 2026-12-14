@@ -59,6 +59,7 @@ export function issueMatchesFilters(
       issue.status !== "assigned" &&
       issue.status !== "under_inspection" &&
       issue.status !== "work_in_progress" &&
+      issue.status !== "proof_uploaded" &&
       issue.status !== "pending_approval"
     ) {
       return false;

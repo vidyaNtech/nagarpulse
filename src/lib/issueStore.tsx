@@ -4,12 +4,21 @@ import React, {
 } from "react";
 import {
   MapPin, MOCK_ISSUES, SUBORDINATES,
-  IssueCategory, IssuePriority, IssueStatus, Subordinate,
+  IssueCategory, IssuePriority, IssueStatus, Subordinate, FieldDepartment,
 } from "./mockData";
 import { KARNATAKA_DISTRICTS } from "./karnatakaData";
+import { REAL_TEST_PHONES, sanitizeTenDigitMobile } from "./officialRoster";
 import { getEscalatedPriority } from "./slaUtils";
 import { useNotifications, statusMessage } from "./notificationStore";
 import { normalizeNewIssue } from "./issueUtils";
+import { analyzeCivicIssueWithAI, evaluateFundMisuse, extractWardNumber } from "./aiAnalyzer";
+import { isIssueOwnedByUser } from "./civicScore";
+import {
+  createDispatchToken,
+  parseDispatchToken,
+  buildIssueFromTokenPayload,
+} from "./dispatchToken";
+import { buildLocalizedDispatchMessage, WorkOrderLang } from "./workOrderI18n";
 
 export interface OfficerStamp {
   name: string;
@@ -23,8 +32,12 @@ export interface FieldDispatchRecord {
   issueId: string;
   title: string;
   category: IssueCategory;
-  landmark: string;
+  districtName: string;
+  wardNumber: string;
   wardName: string;
+  landmark: string;
+  lat: number;
+  lng: number;
   deadline: string;
   priority: IssuePriority;
   subordinateName: string;
@@ -33,35 +46,66 @@ export interface FieldDispatchRecord {
   authorityName: string;
   authorityEmpId?: string;
   instructions?: string;
+  aiWorkers?: number;
+  aiMaterialsText?: string;
+  aiBudgetInr?: number;
+  aiPermanentFix?: string;
   token: string;
   magicLink: string;
+  dispatchLang?: WorkOrderLang;
   dispatchedAt: string;
   smsSimulated?: boolean;
   dispatchMessage?: string;
 }
 
 export function buildDispatchMessage(
-  record: Pick<FieldDispatchRecord, "ticketId" | "category" | "landmark" | "wardName" | "deadline" | "instructions">,
+  record: Pick<
+    FieldDispatchRecord,
+    | "ticketId"
+    | "title"
+    | "category"
+    | "districtName"
+    | "wardNumber"
+    | "wardName"
+    | "landmark"
+    | "lat"
+    | "lng"
+    | "deadline"
+    | "priority"
+    | "instructions"
+    | "aiWorkers"
+    | "aiMaterialsText"
+    | "aiBudgetInr"
+    | "aiPermanentFix"
+    | "dispatchLang"
+  >,
   fullLink: string,
+  langOverride?: WorkOrderLang,
 ): string {
-  const lines = [
-    `NagarPulse Field Task Dispatch`,
-    `Ticket: ${record.ticketId}`,
-    `Category: ${record.category.toUpperCase()}`,
-    `Location: ${record.landmark} (${record.wardName})`,
-    `SLA Deadline: ${record.deadline}`,
-  ];
-  if (record.instructions) {
-    lines.push(`Instructions: ${record.instructions}`);
-  }
-  lines.push(`Open Field Task: ${fullLink}`);
-  return lines.join("\n");
+  return buildLocalizedDispatchMessage(
+    record,
+    fullLink,
+    langOverride ?? record.dispatchLang ?? "en",
+  );
 }
 
-const STORAGE_ISSUES_KEY = "nagarpulse_issues_v2";
-const STORAGE_DISPATCHES_KEY = "nagarpulse_dispatches_v1";
-const STORAGE_STAFF_KEY = "nagarpulse_field_staff_v1";
-const STORAGE_USER_CONFIRMS_KEY = "nagarpulse_user_confirms_v1";
+const STORAGE_ISSUES_KEY = "nagarpulse_issues_v3";
+const STORAGE_DISPATCHES_KEY = "nagarpulse_dispatches_v2";
+const STORAGE_STAFF_KEY = "nagarpulse_ward_staff_v2";
+const STORAGE_USER_CONFIRMS_KEY = "nagarpulse_user_confirms_v2";
+
+export interface UpsertWardSubordinateInput {
+  districtId: string;
+  districtName: string;
+  wardId: string;
+  wardName: string;
+  name: string;
+  empId: string;
+  mobile: string;
+  designation?: string;
+  department?: FieldDepartment;
+  isActive?: boolean;
+}
 
 export interface EnrollFieldStaffInput {
   name: string;
@@ -90,15 +134,82 @@ const SEED_TOKENS: Record<string, string> = {
   "2": "np_demo_w24_8792",
 };
 
-const SEEDED_MOCK_ISSUES: MapPin[] = MOCK_ISSUES.map((iss) => {
-  const token = SEED_TOKENS[iss.id];
-  if (!token) return iss;
-  const sub = SUBORDINATES.find((s) => s.empId === iss.assignedToId);
+function buildDefaultWardSubordinates(): Subordinate[] {
+  const result: Subordinate[] = [...SUBORDINATES];
+  const coveredWardIds = new Set(result.map((s) => s.wardId));
+  const officerNames = [
+    "Harish Gowda", "Savitha K.", "Raghavendra M.", "Deepak Shetty",
+    "Anand Kulkarni", "Pallavi Rao", "Kiran Patil", "Nagesh Urs",
+  ];
+  let idx = 0;
+  for (const dist of KARNATAKA_DISTRICTS) {
+    for (const ward of dist.wards) {
+      if (coveredWardIds.has(ward.id)) continue;
+      const wardNo = extractWardNumber(ward.name);
+      const name = officerNames[idx % officerNames.length];
+      const initials = name.split(/\s+/).map((p) => p[0]?.toUpperCase() ?? "").join("").slice(0, 2) || "JE";
+      const code = dist.id.slice(0, 3).toUpperCase();
+      result.push({
+        id: `ward_sub_${ward.id}`,
+        name,
+        empId: `${code}-WD${wardNo.padStart(2, "0")}-JE`,
+        mobile: REAL_TEST_PHONES[idx % REAL_TEST_PHONES.length],
+        designation: `Ward ${wardNo} Dedicated Field Engineer`,
+        department: "Road Maintenance",
+        districtId: dist.id,
+        districtName: dist.name,
+        wardNumber: wardNo,
+        wardId: ward.id,
+        wardName: ward.name,
+        activeCount: 0,
+        rating: 4.8,
+        isActive: true,
+        avatar: initials,
+      });
+      coveredWardIds.add(ward.id);
+      idx++;
+    }
+  }
+  return result;
+}
+
+const ALL_DEFAULT_SUBORDINATES = buildDefaultWardSubordinates();
+
+function ensureIssueAi(iss: MapPin): MapPin {
+  const wardName = iss.wardName ?? iss.ward ?? "Ward 24 • Kuvempunagar";
+  const districtName = iss.districtName ?? "Mysuru";
+  const computed = analyzeCivicIssueWithAI({
+    image: iss.beforeImage,
+    title: iss.title,
+    description: iss.description,
+    category: iss.category,
+    severity: iss.severity,
+    rootCause: iss.rootCause,
+    districtName,
+    wardName,
+    landmark: iss.landmark,
+    lat: iss.lat,
+    lng: iss.lng,
+    confirmations: iss.confirmations,
+    claimedExpenseInr: iss.claimedExpenseInr,
+  });
   return {
     ...iss,
-    assignedToMobile: sub?.mobile ?? "9880112244",
+    wardNumber: iss.wardNumber ?? extractWardNumber(wardName),
+    aiAnalysis: computed,
+  };
+}
+
+const SEEDED_MOCK_ISSUES: MapPin[] = MOCK_ISSUES.map((raw) => {
+  const iss = ensureIssueAi(raw);
+  const token = SEED_TOKENS[iss.id];
+  if (!token) return iss;
+  const sub = ALL_DEFAULT_SUBORDINATES.find((s) => s.empId === iss.assignedToId || s.wardName === iss.wardName);
+  return {
+    ...iss,
+    assignedToMobile: sub?.mobile ?? REAL_TEST_PHONES[0],
     assignedBy: "Ananya Rao",
-    assignedById: "MCC-AUTH-024",
+    assignedById: "MYS-AUTH-001",
     dispatchToken: token,
     dispatchLink: buildMagicLink(iss.ticketId, token),
     dispatchNotes:
@@ -117,16 +228,24 @@ const SEEDED_DISPATCHES: FieldDispatchRecord[] = SEEDED_MOCK_ISSUES.filter(
   issueId: iss.id,
   title: iss.title,
   category: iss.category,
-  landmark: iss.landmark,
+  districtName: iss.districtName ?? "Mysuru",
+  wardNumber: iss.wardNumber ?? extractWardNumber(iss.wardName),
   wardName: iss.wardName ?? "Ward 24 • Kuvempunagar",
-  deadline: iss.deadline ?? "2024-07-06",
+  landmark: iss.landmark,
+  lat: iss.lat,
+  lng: iss.lng,
+  deadline: iss.deadline ?? new Date(Date.now() + 2 * 86_400_000).toISOString().slice(0, 10),
   priority: iss.priority ?? "normal",
   subordinateName: iss.assignedTo ?? "Vikram S.",
-  subordinateEmpId: iss.assignedToId ?? "MUN-JE-1042",
-  subordinateMobile: iss.assignedToMobile ?? "9880112244",
+  subordinateEmpId: iss.assignedToId ?? "MYS-WD24-JE",
+  subordinateMobile: iss.assignedToMobile ?? REAL_TEST_PHONES[0],
   authorityName: iss.assignedBy ?? "Ananya Rao",
-  authorityEmpId: iss.assignedById ?? "MCC-AUTH-024",
+  authorityEmpId: iss.assignedById ?? "MYS-AUTH-001",
   instructions: iss.dispatchNotes,
+  aiWorkers: iss.aiAnalysis?.workforce.totalWorkers,
+  aiMaterialsText: iss.aiAnalysis?.materials.map((m) => `${m.name} (${m.quantity})`).join(", "),
+  aiBudgetInr: iss.aiAnalysis?.estimatedTotalCostInr,
+  aiPermanentFix: iss.aiAnalysis?.permanentFixPlan,
   token: iss.dispatchToken!,
   magicLink: iss.dispatchLink!,
   dispatchedAt: iss.dispatchedAt ?? iss.reportedAt,
@@ -141,8 +260,13 @@ function formatStampLabel(officer: OfficerStamp): string {
 }
 
 interface IssueCtx {
+  isHydrated: boolean;
   issues: MapPin[];
   fieldStaff: Subordinate[];
+  getSubordinateForWard: (districtId?: string, wardId?: string, wardName?: string) => Subordinate | undefined;
+  upsertWardSubordinate: (
+    input: UpsertWardSubordinateInput,
+  ) => { ok: true; member: Subordinate } | { ok: false; error: string };
   enrollFieldStaff: (
     input: EnrollFieldStaffInput,
   ) => { ok: true; member: Subordinate } | { ok: false; error: string };
@@ -159,6 +283,8 @@ interface IssueCtx {
   getUserConfirmedIds: (userKey?: string) => string[];
   addIssueComment: (id: string, authorName: string, text: string) => void;
   submitNewIssue: (issue: MapPin) => MapPin;
+  deleteIssue: (id: string, requesterPhone?: string, requesterId?: string) => boolean;
+  refreshAiAnalysis: (id: string) => void;
   citizenVerify: (id: string, reopen: boolean, citizenName: string, rating?: number, feedback?: string) => void;
   assignIssue: (
     id: string,
@@ -167,18 +293,32 @@ interface IssueCtx {
     priority: IssuePriority,
     authority?: string | OfficerStamp,
     instructions?: string,
+    lang?: WorkOrderLang,
   ) => FieldDispatchRecord | null;
+  registerTokenIssue: (token: string, expectedSlug: string) => MapPin | null;
   approveProof: (id: string, authority: string | OfficerStamp) => void;
   rejectProof: (id: string, note: string, authority: string | OfficerStamp) => void;
   acknowledgeIssue: (id: string, officer: string | OfficerStamp, eta?: string) => void;
-  submitProof: (id: string, afterImage: string, fieldNotes: string, officer: string | OfficerStamp, proofLat?: number, proofLng?: number) => void;
+  submitProof: (
+    id: string,
+    afterImage: string,
+    fieldNotes: string,
+    officer: string | OfficerStamp,
+    proofLat?: number,
+    proofLng?: number,
+    claimedExpenseInr?: number,
+    expenseBillNote?: string,
+  ) => void;
   findIssueBySlug: (slug: string) => MapPin | undefined;
   ensureCitySeedIssues: (districtId: string, wardId?: string, wardName?: string, districtName?: string) => void;
 }
 
 const Ctx = createContext<IssueCtx>({
+  isHydrated: false,
   issues: SEEDED_MOCK_ISSUES,
-  fieldStaff: SUBORDINATES,
+  fieldStaff: ALL_DEFAULT_SUBORDINATES,
+  getSubordinateForWard: () => undefined,
+  upsertWardSubordinate: () => ({ ok: false, error: "Not initialized" }),
   enrollFieldStaff: () => ({ ok: false, error: "Not initialized" }),
   toggleFieldStaffStatus: () => {},
   getStaffActiveCount: () => 0,
@@ -193,19 +333,23 @@ const Ctx = createContext<IssueCtx>({
   getUserConfirmedIds: () => [],
   addIssueComment: () => {},
   submitNewIssue: (issue) => issue,
+  deleteIssue: () => false,
+  refreshAiAnalysis: () => {},
   citizenVerify: () => {},
   assignIssue: () => null,
   approveProof: () => {},
   rejectProof: () => {},
   acknowledgeIssue: () => {},
   submitProof: () => {},
+  registerTokenIssue: () => null,
   findIssueBySlug: () => undefined,
   ensureCitySeedIssues: () => {},
 });
 
 export function IssueProvider({ children }: { children: ReactNode }) {
+  const [isHydrated, setIsHydrated] = useState(false);
   const [issues, setIssues] = useState<MapPin[]>(SEEDED_MOCK_ISSUES);
-  const [fieldStaff, setFieldStaff] = useState<Subordinate[]>(SUBORDINATES);
+  const [fieldStaff, setFieldStaff] = useState<Subordinate[]>(ALL_DEFAULT_SUBORDINATES);
   const [dispatches, setDispatches] = useState<FieldDispatchRecord[]>(SEEDED_DISPATCHES);
   const [userConfirms, setUserConfirms] = useState<Record<string, string[]>>({});
   const [latestDispatch, setLatestDispatch] = useState<FieldDispatchRecord | null>(null);
@@ -242,8 +386,11 @@ export function IssueProvider({ children }: { children: ReactNode }) {
       if (savedStaff) {
         const parsedS = JSON.parse(savedStaff) as Subordinate[];
         if (Array.isArray(parsedS) && parsedS.length > 0) {
-          fieldStaffRef.current = parsedS;
-          setFieldStaff(parsedS);
+          const parsedWardIds = new Set(parsedS.map((s) => s.wardId));
+          const missingWards = ALL_DEFAULT_SUBORDINATES.filter((s) => !parsedWardIds.has(s.wardId));
+          const mergedStaff = [...parsedS, ...missingWards];
+          fieldStaffRef.current = mergedStaff;
+          setFieldStaff(mergedStaff);
         }
       }
       const savedDispatches = window.localStorage.getItem(STORAGE_DISPATCHES_KEY);
@@ -266,7 +413,44 @@ export function IssueProvider({ children }: { children: ReactNode }) {
       // Ignore storage read errors
     } finally {
       hydratedRef.current = true;
+      setIsHydrated(true);
     }
+
+    // Cross-tab real-time sync whenever another tab updates localStorage
+    const onStorage = (e: StorageEvent) => {
+      if (!e.newValue) return;
+      try {
+        if (e.key === STORAGE_ISSUES_KEY) {
+          const parsed = JSON.parse(e.newValue) as MapPin[];
+          if (Array.isArray(parsed)) {
+            issuesRef.current = parsed;
+            setIssues(parsed);
+          }
+        } else if (e.key === STORAGE_STAFF_KEY) {
+          const parsedS = JSON.parse(e.newValue) as Subordinate[];
+          if (Array.isArray(parsedS)) {
+            fieldStaffRef.current = parsedS;
+            setFieldStaff(parsedS);
+          }
+        } else if (e.key === STORAGE_DISPATCHES_KEY) {
+          const parsedD = JSON.parse(e.newValue) as FieldDispatchRecord[];
+          if (Array.isArray(parsedD)) {
+            dispatchesRef.current = parsedD;
+            setDispatches(parsedD);
+          }
+        } else if (e.key === STORAGE_USER_CONFIRMS_KEY) {
+          const parsedC = JSON.parse(e.newValue) as Record<string, string[]>;
+          if (parsedC && typeof parsedC === "object") {
+            userConfirmsRef.current = parsedC;
+            setUserConfirms(parsedC);
+          }
+        }
+      } catch {
+        // ignore cross-tab parse errors
+      }
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
   }, []);
 
   useEffect(() => {
@@ -353,8 +537,11 @@ export function IssueProvider({ children }: { children: ReactNode }) {
         statusTo,
         message:       statusMessage(statusTo, issue.ticketId, assignedTo),
         citizenMobile,
-        actionRating:  statusTo === "resolved" || statusTo === "proof_uploaded",
+        actionRating:  statusTo === "pending_approval",
       });
+    }
+    if (statusTo === "pending_approval" && citizenMobile !== "unknown") {
+      // Only unlock citizen final verification notification after Stage 2 Authority verification
     }
     if (statusTo === "proof_uploaded") {
       addNotification({
@@ -363,7 +550,18 @@ export function IssueProvider({ children }: { children: ReactNode }) {
         title:         issue.title,
         statusFrom:    issue.status,
         statusTo,
-        message:       `${issue.ticketId} — Field proof submitted by ${assignedTo ?? issue.assignedTo ?? "officer"} for review.`,
+        message:       `${issue.ticketId} — Stage 1 final photo submitted by ${assignedTo ?? issue.assignedTo ?? "ward officer"} for Authority review.`,
+        citizenMobile: "authority",
+      });
+    }
+    if (statusTo === "reopened") {
+      addNotification({
+        ticketId:      issue.ticketId,
+        issueId:       issue.id,
+        title:         issue.title,
+        statusFrom:    issue.status,
+        statusTo,
+        message:       `${issue.ticketId} reopened for re-inspection.`,
         citizenMobile: "authority",
       });
     }
@@ -435,28 +633,67 @@ export function IssueProvider({ children }: { children: ReactNode }) {
     return normalized;
   }, []);
 
+  const deleteIssue = useCallback((
+    id: string,
+    requesterPhone?: string,
+    requesterId?: string,
+  ): boolean => {
+    const target = issuesRef.current.find((i) => i.id === id);
+    if (!target || target.status === "resolved") return false;
+    if (!isIssueOwnedByUser(target, requesterPhone, requesterId)) return false;
+
+    const nextIssues = issuesRef.current.filter((i) => i.id !== id);
+    issuesRef.current = nextIssues;
+    setIssues(nextIssues);
+
+    const nextDispatches = dispatchesRef.current.filter((d) => d.issueId !== id);
+    dispatchesRef.current = nextDispatches;
+    setDispatches(nextDispatches);
+    setLatestDispatch((curr) => (curr?.issueId === id ? null : curr));
+    return true;
+  }, []);
+
+  const refreshAiAnalysis = useCallback((id: string) => {
+    const nextIssues = issuesRef.current.map((iss) =>
+      iss.id === id ? ensureIssueAi(iss) : iss,
+    );
+    issuesRef.current = nextIssues;
+    setIssues(nextIssues);
+  }, []);
+
   const citizenVerify = useCallback((
     id: string, reopen: boolean, citizenName: string,
     rating?: number, feedback?: string,
   ) => {
-    setIssues((prev) => prev.map((iss) => {
+    const target = issuesRef.current.find((i) => i.id === id);
+    // Strict Triple-Sign-Off Gate: Citizen closure unlocks ONLY after Stage 2 (pending_approval) with afterImage
+    if (!target || target.status !== "pending_approval" || !target.afterImage?.trim()) return;
+
+    const nowIso = new Date().toISOString();
+    const nextIssues = issuesRef.current.map((iss) => {
       if (iss.id !== id) return iss;
       const newStatus: IssueStatus = reopen ? "reopened" : "resolved";
       return {
         ...iss,
         status: newStatus,
-        resolvedAt: reopen ? undefined : new Date().toISOString(),
-        citizenRating: rating,
+        resolvedAt: reopen ? undefined : nowIso,
+        resolvedBy: reopen ? undefined : (iss.authorityVerifiedBy ?? iss.resolvedBy),
+        resolvedById: reopen ? undefined : (iss.authorityVerifiedById ?? iss.resolvedById),
+        completionDate: reopen ? undefined : nowIso.slice(0, 10),
+        citizenRating: reopen ? undefined : rating,
         citizenFeedback: feedback,
         history: appendHistory(
           iss, citizenName, "citizen",
           reopen
-            ? `Citizen reopened — work incomplete${feedback ? `: ${feedback}` : ""}`
-            : `Citizen verified resolved (${rating ? `${rating}/5 stars` : "no rating"})`,
+            ? `Stage 3 Citizen Reopened — work incomplete${feedback ? `: ${feedback}` : ""}`
+            : `Stage 3 Citizen Confirmed Fix (${rating ? `${rating}/5 stars` : "verified"}) — Triple Sign-Off Closed`,
         ),
       };
-    }));
-  }, []);
+    });
+    issuesRef.current = nextIssues;
+    setIssues(nextIssues);
+    notify(target, reopen ? "reopened" : "resolved");
+  }, [notify]);
 
   const assignIssue = useCallback((
     id: string,
@@ -465,23 +702,56 @@ export function IssueProvider({ children }: { children: ReactNode }) {
     priority: IssuePriority,
     authority: string | OfficerStamp = "Ward Supervisor",
     instructions?: string,
+    lang: WorkOrderLang = "en",
   ): FieldDispatchRecord | null => {
     const target = issuesRef.current.find((i) => i.id === id);
     if (!target) return null;
 
     const stamp = normalizeStamp(authority);
-    const token = makeDispatchToken();
-    const magicLink = buildMagicLink(target.ticketId, token);
-    const nowIso = new Date().toISOString();
-
-    const record: FieldDispatchRecord = {
-      id: `disp_${Date.now()}`,
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    const districtName = target.districtName ?? sub.districtName ?? "Mysuru";
+    const wardName = target.wardName ?? sub.wardName;
+    const wardNumber = target.wardNumber ?? extractWardNumber(wardName);
+    const token = createDispatchToken({
       ticketId: target.ticketId,
       issueId: target.id,
       title: target.title,
       category: target.category,
+      severity: target.severity,
+      priority,
+      districtId: target.districtId ?? sub.districtId,
+      district: districtName,
+      wardId: target.wardId ?? sub.wardId,
+      ward: wardName,
       landmark: target.landmark,
-      wardName: target.wardName ?? sub.wardName,
+      lat: target.lat,
+      lng: target.lng,
+      subordinateName: sub.name,
+      subordinateEmpId: sub.empId,
+      subordinatePhone: sub.mobile,
+      authorityName: stamp.name,
+      authorityEmpId: stamp.empId,
+      deadline,
+      instructions: instructions?.trim() || undefined,
+      lang,
+      ts: nowMs,
+    });
+    const magicLink = buildMagicLink(target.ticketId, token);
+
+    const ai = target.aiAnalysis ?? ensureIssueAi(target).aiAnalysis;
+    const record: FieldDispatchRecord = {
+      id: `disp_${nowMs}`,
+      ticketId: target.ticketId,
+      issueId: target.id,
+      title: target.title,
+      category: target.category,
+      districtName,
+      wardNumber,
+      wardName,
+      landmark: target.landmark,
+      lat: target.lat,
+      lng: target.lng,
       deadline,
       priority,
       subordinateName: sub.name,
@@ -490,8 +760,13 @@ export function IssueProvider({ children }: { children: ReactNode }) {
       authorityName: stamp.name,
       authorityEmpId: stamp.empId,
       instructions: instructions?.trim() || undefined,
+      aiWorkers: ai?.workforce.totalWorkers,
+      aiMaterialsText: ai?.materials.map((m) => `${m.name} (${m.quantity})`).join(", "),
+      aiBudgetInr: ai?.estimatedTotalCostInr,
+      aiPermanentFix: ai?.permanentFixPlan,
       token,
       magicLink,
+      dispatchLang: lang,
       dispatchedAt: nowIso,
     };
 
@@ -536,25 +811,30 @@ export function IssueProvider({ children }: { children: ReactNode }) {
 
   const approveProof = useCallback((id: string, authority: string | OfficerStamp) => {
     const target = issuesRef.current.find((i) => i.id === id);
+    if (!target || !target.afterImage?.trim()) return;
     const stamp = normalizeStamp(authority);
-    setIssues((prev) => prev.map((iss) => {
+    const nowIso = new Date().toISOString();
+    const nextIssues = issuesRef.current.map((iss) => {
       if (iss.id !== id) return iss;
       return {
         ...iss,
-        status: "resolved" as IssueStatus,
-        resolvedAt: new Date().toISOString(),
-        resolvedBy: stamp.name,
-        resolvedById: stamp.empId,
-        completionDate: new Date().toISOString().slice(0, 10),
+        // Stage 2 Authority Verification -> moves to Pending Citizen Confirmation (never closes prematurely)
+        status: "pending_approval" as IssueStatus,
+        approvalDate: nowIso.slice(0, 10),
+        authorityVerifiedAt: nowIso,
+        authorityVerifiedBy: stamp.name,
+        authorityVerifiedById: stamp.empId,
         history: appendHistory(
           iss,
           stamp,
           "authority",
-          `Proof approved — marked Resolved by ${formatStampLabel(stamp)}`,
+          `Stage 2 Authority Verified & Finished by ${formatStampLabel(stamp)} — awaiting Citizen final confirmation`,
         ),
       };
-    }));
-    if (target) notify(target, "resolved");
+    });
+    issuesRef.current = nextIssues;
+    setIssues(nextIssues);
+    notify(target, "pending_approval");
   }, [notify]);
 
   const rejectProof = useCallback((id: string, note: string, authority: string | OfficerStamp) => {
@@ -591,12 +871,18 @@ export function IssueProvider({ children }: { children: ReactNode }) {
   }, [notify]);
 
   const submitProof = useCallback((
-    id: string, afterImage: string, fieldNotes: string, officer: string | OfficerStamp,
-    proofLat?: number, proofLng?: number,
+    id: string,
+    afterImage: string,
+    fieldNotes: string,
+    officer: string | OfficerStamp,
+    proofLat?: number,
+    proofLng?: number,
+    claimedExpenseInr?: number,
+    expenseBillNote?: string,
   ) => {
     const target = issuesRef.current.find((i) => i.id === id);
     const stamp = normalizeStamp(officer);
-    setIssues((prev) => prev.map((iss) => {
+    const nextIssues = issuesRef.current.map((iss) => {
       if (iss.id !== id) return iss;
       let proofGeoVerified: boolean | undefined;
       let proofGeoDistanceM: number | undefined;
@@ -611,22 +897,132 @@ export function IssueProvider({ children }: { children: ReactNode }) {
         proofGeoDistanceM = Math.round(d);
         proofGeoVerified  = d <= 300;
       }
+      const baseAi = iss.aiAnalysis ?? ensureIssueAi(iss).aiAnalysis!;
+      const validClaim = typeof claimedExpenseInr === "number" && Number.isFinite(claimedExpenseInr) && claimedExpenseInr > 0
+        ? Math.round(claimedExpenseInr)
+        : iss.claimedExpenseInr;
+      const updatedAudit = evaluateFundMisuse(baseAi.estimatedTotalCostInr, validClaim);
+
       return {
         ...iss,
         status: "proof_uploaded" as IssueStatus,
         afterImage,
         fieldNotes,
+        claimedExpenseInr: validClaim,
+        expenseBillNote: expenseBillNote?.trim() || iss.expenseBillNote,
+        aiAnalysis: { ...baseAi, fundMisuseAudit: updatedAudit },
         proofSubmittedAt: new Date().toISOString(),
         proofLat,
         proofLng,
         proofGeoVerified,
         proofGeoDistanceM,
-        history: appendHistory(iss, stamp, "subordinate",
-          `Resolution proof submitted via mobile magic link by ${formatStampLabel(stamp)} — pending authority review`),
+        history: appendHistory(
+          iss,
+          stamp,
+          "subordinate",
+          `Stage 1 Final Photo & Field Report submitted by ${formatStampLabel(stamp)} — pending Authority verification`,
+          validClaim ? `Claimed Expense: ₹${validClaim.toLocaleString("en-IN")} (${updatedAudit.status.toUpperCase()})` : undefined,
+        ),
       };
-    }));
+    });
+    issuesRef.current = nextIssues;
+    setIssues(nextIssues);
     if (target) notify(target, "proof_uploaded", stamp.name);
   }, [notify]);
+
+  const getSubordinateForWard = useCallback((
+    districtId?: string,
+    wardId?: string,
+    wardName?: string,
+  ): Subordinate | undefined => {
+    const active = fieldStaffRef.current.filter((s) => s.isActive);
+    const pool = active.length > 0 ? active : fieldStaffRef.current;
+    if (wardId) {
+      const byWardId = pool.find((s) => s.wardId === wardId);
+      if (byWardId) return byWardId;
+    }
+    if (wardName) {
+      const norm = wardName.trim().toLowerCase();
+      const byName = pool.find((s) => s.wardName.trim().toLowerCase() === norm);
+      if (byName) return byName;
+      const num = extractWardNumber(wardName);
+      const byNum = pool.find(
+        (s) => (!districtId || s.districtId === districtId) && extractWardNumber(s.wardName) === num,
+      );
+      if (byNum) return byNum;
+    }
+    if (districtId) {
+      return pool.find((s) => s.districtId === districtId);
+    }
+    return pool[0];
+  }, []);
+
+  const upsertWardSubordinate = useCallback((input: UpsertWardSubordinateInput) => {
+    const cleanName = input.name.trim();
+    const cleanEmpId = input.empId.trim().toUpperCase();
+    const cleanMobile = sanitizeTenDigitMobile(input.mobile);
+    if (!cleanName) return { ok: false as const, error: "Subordinate name is required." };
+    if (!cleanEmpId) return { ok: false as const, error: "Staff ID is required." };
+    if (!cleanMobile) return { ok: false as const, error: "Enter a valid 10-digit Indian mobile number." };
+
+    const wardNo = extractWardNumber(input.wardName);
+    const avatar =
+      cleanName
+        .split(/\s+/)
+        .map((p) => p[0]?.toUpperCase() ?? "")
+        .join("")
+        .slice(0, 2) || "JE";
+
+    const existingIdx = fieldStaffRef.current.findIndex(
+      (s) => s.wardId === input.wardId || s.wardName.toLowerCase() === input.wardName.trim().toLowerCase(),
+    );
+
+    let savedMember: Subordinate;
+    let nextStaff: Subordinate[];
+
+    if (existingIdx >= 0) {
+      const curr = fieldStaffRef.current[existingIdx];
+      savedMember = {
+        ...curr,
+        name: cleanName,
+        empId: cleanEmpId,
+        mobile: cleanMobile,
+        designation: input.designation?.trim() || curr.designation || `Ward ${wardNo} Dedicated Field Engineer`,
+        department: input.department ?? curr.department,
+        districtId: input.districtId,
+        districtName: input.districtName,
+        wardNumber: wardNo,
+        wardId: input.wardId,
+        wardName: input.wardName,
+        isActive: input.isActive ?? true,
+        avatar,
+      };
+      nextStaff = fieldStaffRef.current.map((s, idx) => (idx === existingIdx ? savedMember : s));
+    } else {
+      savedMember = {
+        id: `ward_sub_${input.wardId}_${Date.now()}`,
+        name: cleanName,
+        empId: cleanEmpId,
+        mobile: cleanMobile,
+        designation: input.designation?.trim() || `Ward ${wardNo} Dedicated Field Engineer`,
+        department: input.department ?? "Road Maintenance",
+        districtId: input.districtId,
+        districtName: input.districtName,
+        wardNumber: wardNo,
+        wardId: input.wardId,
+        wardName: input.wardName,
+        activeCount: 0,
+        rating: 4.8,
+        isActive: input.isActive ?? true,
+        avatar,
+      };
+      nextStaff = [savedMember, ...fieldStaffRef.current];
+    }
+
+    fieldStaffRef.current = nextStaff;
+    setFieldStaff(nextStaff);
+    return { ok: true as const, member: savedMember };
+  }, []);
 
   const enrollFieldStaff = useCallback((input: EnrollFieldStaffInput) => {
     const cleanName = input.name.trim();
@@ -708,6 +1104,70 @@ export function IssueProvider({ children }: { children: ReactNode }) {
     );
   }, []);
 
+  const registerTokenIssue = useCallback((token: string, expectedSlug: string): MapPin | null => {
+    const payload = parseDispatchToken(token, expectedSlug);
+    if (!payload) return null;
+    const existing = findIssueBySlug(expectedSlug);
+    if (existing) {
+      if (existing.dispatchToken !== token) {
+        const patched = issuesRef.current.map((iss) =>
+          iss.id === existing.id
+            ? {
+                ...iss,
+                dispatchToken: token,
+                dispatchLink: buildMagicLink(iss.ticketId, token),
+                assignedTo: iss.assignedTo ?? payload.subordinateName,
+                assignedToId: iss.assignedToId ?? payload.subordinateEmpId,
+                assignedToMobile: iss.assignedToMobile ?? payload.subordinatePhone,
+              }
+            : iss,
+        );
+        issuesRef.current = patched;
+        setIssues(patched);
+      }
+      return existing;
+    }
+
+    const reconstructed = ensureIssueAi(buildIssueFromTokenPayload(payload));
+    const nextIssues = [reconstructed, ...issuesRef.current];
+    issuesRef.current = nextIssues;
+    setIssues(nextIssues);
+
+    const disp: FieldDispatchRecord = {
+      id: `disp_tok_${Date.now()}`,
+      ticketId: reconstructed.ticketId,
+      issueId: reconstructed.id,
+      title: reconstructed.title,
+      category: reconstructed.category,
+      districtName: reconstructed.districtName ?? payload.district,
+      wardNumber: reconstructed.wardNumber ?? extractWardNumber(payload.ward),
+      wardName: reconstructed.wardName ?? payload.ward,
+      landmark: reconstructed.landmark,
+      lat: reconstructed.lat,
+      lng: reconstructed.lng,
+      deadline: payload.deadline,
+      priority: payload.priority,
+      subordinateName: payload.subordinateName,
+      subordinateEmpId: payload.subordinateEmpId,
+      subordinateMobile: payload.subordinatePhone,
+      authorityName: payload.authorityName ?? "District Authority",
+      authorityEmpId: payload.authorityEmpId,
+      instructions: payload.instructions,
+      aiWorkers: reconstructed.aiAnalysis?.workforce.totalWorkers,
+      aiMaterialsText: reconstructed.aiAnalysis?.materials.map((m) => `${m.name} (${m.quantity})`).join(", "),
+      aiBudgetInr: reconstructed.aiAnalysis?.estimatedTotalCostInr,
+      aiPermanentFix: reconstructed.aiAnalysis?.permanentFixPlan,
+      token,
+      magicLink: buildMagicLink(reconstructed.ticketId, token),
+      dispatchLang: payload.lang,
+      dispatchedAt: new Date(payload.ts).toISOString(),
+    };
+    const nextDisps = [disp, ...dispatchesRef.current.filter((d) => d.issueId !== reconstructed.id)];
+    dispatchesRef.current = nextDisps;
+    setDispatches(nextDisps);
+    return reconstructed;
+  }, [findIssueBySlug]);
+
   const ensureCitySeedIssues = useCallback((
     districtId: string,
     wardId?: string,
@@ -723,7 +1183,7 @@ export function IssueProvider({ children }: { children: ReactNode }) {
     if (!ward) return;
 
     const now = Date.now();
-    const seeded: MapPin[] = [
+    const rawSeeded: MapPin[] = [
       {
         id: `seed-${dist.id}-1`,
         ticketId: `#NGR-${dist.id.slice(0, 3).toUpperCase()}-101`,
@@ -737,9 +1197,9 @@ export function IssueProvider({ children }: { children: ReactNode }) {
         status: "work_in_progress",
         confirmations: 8,
         reportedBy: "Citizen Reporter",
-        reportedByMobile: "9000000001",
+        reportedByMobile: REAL_TEST_PHONES[0],
         reporterId: "seed_comm_1",
-        reporterPhone: "9000000001",
+        reporterPhone: REAL_TEST_PHONES[0],
         reportedAt: new Date(now - 36 * 3_600_000).toISOString(),
         description: `Road surface damage reported by residents near ${ward.name}.`,
         x: 360,
@@ -748,6 +1208,8 @@ export function IssueProvider({ children }: { children: ReactNode }) {
         lng: Number((ward.lng + 0.0009).toFixed(5)),
         districtId: dist.id,
         districtName: districtName ?? dist.name,
+        wardId: ward.id,
+        wardNumber: extractWardNumber(ward.name),
         wardName: ward.name,
         ward: ward.name,
         beforeImage: "https://images.unsplash.com/photo-1515162305285-0293e4767cc2?w=600&q=80",
@@ -766,9 +1228,9 @@ export function IssueProvider({ children }: { children: ReactNode }) {
         status: "submitted",
         confirmations: 4,
         reportedBy: "Local Resident",
-        reportedByMobile: "9000000002",
+        reportedByMobile: REAL_TEST_PHONES[1],
         reporterId: "seed_comm_2",
-        reporterPhone: "9000000002",
+        reporterPhone: REAL_TEST_PHONES[1],
         reportedAt: new Date(now - 12 * 3_600_000).toISOString(),
         description: `LED pole offline along the main pedestrian stretch.`,
         x: 440,
@@ -777,12 +1239,15 @@ export function IssueProvider({ children }: { children: ReactNode }) {
         lng: Number((ward.lng - 0.0012).toFixed(5)),
         districtId: dist.id,
         districtName: districtName ?? dist.name,
+        wardId: ward.id,
+        wardNumber: extractWardNumber(ward.name),
         wardName: ward.name,
         ward: ward.name,
         beforeImage: "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=600&q=80",
         isMine: false,
       },
     ];
+    const seeded = rawSeeded.map(ensureIssueAi);
 
     const nextIssues = [...issuesRef.current, ...seeded];
     issuesRef.current = nextIssues;
@@ -791,13 +1256,14 @@ export function IssueProvider({ children }: { children: ReactNode }) {
 
   return (
     <Ctx.Provider value={{
-      issues, fieldStaff, enrollFieldStaff, toggleFieldStaffStatus,
+      isHydrated, issues, fieldStaff, getSubordinateForWard, upsertWardSubordinate,
+      enrollFieldStaff, toggleFieldStaffStatus,
       getStaffActiveCount, getStaffRating,
       dispatches, latestDispatch, clearLatestDispatch, updateDispatchDelivery,
       lastSubmittedIssueId, clearLastSubmittedIssue,
-      confirmIssue, getUserConfirmedIds, addIssueComment, submitNewIssue, citizenVerify,
-      assignIssue, approveProof, rejectProof,
-      acknowledgeIssue, submitProof, findIssueBySlug, ensureCitySeedIssues,
+      confirmIssue, getUserConfirmedIds, addIssueComment, submitNewIssue, deleteIssue, refreshAiAnalysis,
+      citizenVerify, assignIssue, approveProof, rejectProof,
+      acknowledgeIssue, submitProof, registerTokenIssue, findIssueBySlug, ensureCitySeedIssues,
     }}>
       {children}
     </Ctx.Provider>

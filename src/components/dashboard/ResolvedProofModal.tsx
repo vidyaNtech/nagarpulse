@@ -4,17 +4,19 @@ import { motion, AnimatePresence } from "framer-motion";
 import {
   X, CheckCircle2, AlertTriangle, Users, Calendar, Clock,
   ChevronLeft, ChevronRight, RefreshCw, ThumbsUp, History, Check, Lock, ShieldCheck,
-  MessageSquare, Send, Flame,
+  MessageSquare, Send, Flame, Trash2,
 } from "lucide-react";
 import { MapPin as MapPinType, STATUS_STAGES, IssueStatus } from "@/lib/mockData";
 import { CATEGORY_CONFIG, SEVERITY_CONFIG, STATUS_CONFIG } from "@/lib/categoryConfig";
 import { isIssueOwnedByUser } from "@/lib/civicScore";
 import GeoVerifyBadge from "@/components/GeoVerifyBadge";
+import AiAnalysisCard from "@/components/AiAnalysisCard";
 
 interface Props {
   issue: MapPinType;
   onClose: () => void;
   onVerify: (id: string, reopen: boolean, rating?: number, feedback?: string) => void;
+  onDelete?: (id: string) => void;
   onAddComment?: (id: string, text: string) => void;
   onConfirm?: (id: string) => void;
   hasConfirmed?: boolean;
@@ -158,7 +160,7 @@ function AuditTimeline({ issue }: { issue: MapPinType }) {
 
 function stageIndex(status: IssueStatus): number {
   const map: Partial<Record<IssueStatus, string>> = {
-    pending_approval: "proof_uploaded",
+    under_inspection: "assigned",
     reopened: "work_in_progress",
   };
   const key = map[status] ?? status;
@@ -169,11 +171,19 @@ function stageIndex(status: IssueStatus): number {
 function StatusProgressTracker({ status }: { status: IssueStatus }) {
   const current = stageIndex(status);
   const statusCfg = STATUS_CONFIG[status];
+  const lockMsg =
+    status === "proof_uploaded"
+      ? "Stage 1 complete — Awaiting District Authority Final Verification before Citizen sign-off unlocks."
+      : status === "reopened"
+      ? "Reopened for rework — District Authority & Ward Officer must re-verify before closure."
+      : status === "pending_approval"
+      ? "Stage 2 Authority Verified! Original citizen reporter can rate and confirm closure below."
+      : "Triple Sign-Off Required: Subordinate after-photo → District Authority verify → Citizen confirmation.";
   return (
     <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-3">
       <div className="flex items-center justify-between gap-2 flex-wrap">
         <p className="text-xs font-bold text-slate-700 uppercase tracking-wide">
-          Resolution Progress
+          Triple-Sign-Off Progress
         </p>
         <span
           className="px-2.5 py-0.5 rounded-full text-xs font-bold"
@@ -222,9 +232,7 @@ function StatusProgressTracker({ status }: { status: IssueStatus }) {
 
       <div className="flex items-start gap-2 bg-white border border-slate-200 rounded-xl px-3 py-2.5">
         <Lock size={13} className="text-slate-400 flex-shrink-0 mt-0.5" />
-        <p className="text-xs text-slate-600 leading-relaxed">
-          Awaiting field work &amp; completion photo before citizen verification unlocks.
-        </p>
+        <p className="text-xs text-slate-600 leading-relaxed">{lockMsg}</p>
       </div>
     </div>
   );
@@ -234,6 +242,7 @@ export default function ResolvedProofModal({
   issue,
   onClose,
   onVerify,
+  onDelete,
   onAddComment,
   onConfirm,
   hasConfirmed,
@@ -243,6 +252,7 @@ export default function ResolvedProofModal({
   const [verifying, setVerifying] = useState(false);
   const [decision, setDecision] = useState<"fixed" | "reopen" | null>(null);
   const [showHistory, setShowHistory] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const [rating, setRating] = useState(0);
   const [hovered, setHovered] = useState(0);
   const [feedback, setFeedback] = useState("");
@@ -252,11 +262,13 @@ export default function ResolvedProofModal({
   const sevCfg = SEVERITY_CONFIG[issue.severity];
   const statusCfg = STATUS_CONFIG[issue.status];
   const hasAfter = !!issue.afterImage?.trim();
-  const isCompletedWithProof =
-    (issue.status === "proof_uploaded" || issue.status === "resolved") && hasAfter;
+  const hasProofPhotos =
+    (issue.status === "proof_uploaded" || issue.status === "pending_approval" || issue.status === "resolved") && hasAfter;
   const isOwner = isIssueOwnedByUser(issue, currentUserPhone, currentUserId);
-  const alreadyVerified = issue.status === "resolved" && typeof issue.citizenRating === "number";
-  const canVerifyAndRate = isCompletedWithProof && isOwner && !alreadyVerified;
+  const alreadyVerified = issue.status === "resolved";
+  // STRICT TRIPLE-SIGN-OFF: Only Stage 2 verified (`pending_approval`) + afterImage + original citizen unlocks Stage 3 closure
+  const canVerifyAndRate = issue.status === "pending_approval" && hasAfter && isOwner && !alreadyVerified;
+  const canDelete = isOwner && issue.status !== "resolved" && Boolean(onDelete);
   const starLabels = ["", "Poor", "Fair", "Good", "Very Good", "Excellent"];
 
   const handleDecision = (reopen: boolean) => {
@@ -300,8 +312,8 @@ export default function ResolvedProofModal({
         </div>
 
         <div className="p-4 space-y-4">
-          {/* Before/After only unlocked when completed with afterImage */}
-          {isCompletedWithProof ? (
+          {/* Before/After comparison shown once afterImage exists */}
+          {hasProofPhotos ? (
             issue.beforeImage ? (
               <BeforeAfterComparison before={issue.beforeImage} after={issue.afterImage!} />
             ) : (
@@ -335,8 +347,56 @@ export default function ResolvedProofModal({
             </div>
           )}
 
-          {/* Progress tracker when unfinished or missing completion photo */}
-          {!isCompletedWithProof && <StatusProgressTracker status={issue.status} />}
+          {/* Progress tracker whenever ticket is not yet Closed/Resolved */}
+          {issue.status !== "resolved" && <StatusProgressTracker status={issue.status} />}
+
+          {/* NagaraPulse AI Assessment & Cost Audit */}
+          {issue.aiAnalysis && <AiAnalysisCard analysis={issue.aiAnalysis} compact />}
+
+          {/* Citizen Delete Option */}
+          {canDelete && (
+            <div className="bg-red-50/70 border border-red-200 rounded-xl p-3">
+              {!confirmDelete ? (
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs text-red-800 font-medium">
+                    Withdraw this report from map &amp; Authority queue?
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDelete(true)}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-white border border-red-300 text-red-700 text-xs font-bold hover:bg-red-100 transition-colors flex-shrink-0"
+                  >
+                    <Trash2 size={12} /> Delete Report
+                  </button>
+                </div>
+              ) : (
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <span className="text-xs font-bold text-red-900">
+                    Confirm permanent deletion?
+                  </span>
+                  <div className="flex gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDelete(false)}
+                      className="px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-xs font-semibold text-slate-600"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onDelete?.(issue.id);
+                        onClose();
+                      }}
+                      className="px-3 py-1 rounded-lg bg-red-600 text-white text-xs font-bold hover:bg-red-700"
+                    >
+                      Yes, Delete
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Geo-fence badge */}
           {issue.proofGeoVerified !== undefined && issue.proofGeoDistanceM !== undefined && (
@@ -371,11 +431,11 @@ export default function ResolvedProofModal({
           </div>
 
           {/* Read-only rating display if already verified & rated */}
-          {isCompletedWithProof && alreadyVerified && (
+          {alreadyVerified && (
             <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-3.5 space-y-1.5">
               <p className="text-xs font-bold text-emerald-900 flex items-center gap-1.5">
                 <ShieldCheck size={14} className="text-emerald-600" />
-                Verified &amp; Rated by Citizen Reporter ({issue.citizenRating}/5 ★)
+                Triple Sign-Off Complete · Rated {issue.citizenRating ?? 5}/5 ★
               </p>
               {issue.citizenFeedback && (
                 <p className="text-xs text-emerald-800 italic">&quot;{issue.citizenFeedback}&quot;</p>
@@ -383,11 +443,11 @@ export default function ResolvedProofModal({
             </div>
           )}
 
-          {/* Read-only notice for non-owners viewing completed proof */}
-          {isCompletedWithProof && !alreadyVerified && !isOwner && (
+          {/* Read-only notice for non-owners viewing Stage 2 verified ticket */}
+          {issue.status === "pending_approval" && hasAfter && !isOwner && (
             <div className="bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 flex items-center gap-2 text-xs text-slate-600">
               <Lock size={13} className="text-slate-400 flex-shrink-0" />
-              <span>Read-only proof view. Only the original reporter can rate, close, or reopen this ticket.</span>
+              <span>Stage 2 Authority Verified. Only the original citizen reporter can rate and finalize Stage 3 closure.</span>
             </div>
           )}
 
@@ -452,16 +512,16 @@ export default function ResolvedProofModal({
                       className="flex flex-col items-center gap-1.5 py-3.5 bg-emerald-600 text-white rounded-xl font-semibold text-sm hover:bg-emerald-700 disabled:opacity-40 disabled:cursor-not-allowed transition-colors shadow-sm">
                       <ThumbsUp size={18} />
                       <span className="text-xs leading-tight text-center">
-                        Yes, Properly Fixed<br />
-                        <span className="text-emerald-200 text-xs">Close Ticket (+40 pts)</span>
+                        Confirm Fix &amp; Close Ticket<br />
+                        <span className="text-emerald-200 text-xs">(+40 Civic Pts)</span>
                       </span>
                     </button>
                     <button onClick={() => handleDecision(true)}
                       className="flex flex-col items-center gap-1.5 py-3.5 bg-amber-50 border-2 border-amber-300 text-amber-800 rounded-xl font-semibold text-sm hover:bg-amber-100 transition-colors">
                       <RefreshCw size={18} />
                       <span className="text-xs leading-tight text-center">
-                        Problem Not Solved<br />
-                        <span className="text-amber-600 text-xs">Reopen Ticket</span>
+                        Not Solved — Reopen<br />
+                        <span className="text-amber-600 text-xs">Send Back for Rework</span>
                       </span>
                     </button>
                   </motion.div>

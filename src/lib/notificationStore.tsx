@@ -29,12 +29,12 @@ export interface CivicNotification {
 
 function statusMessage(to: IssueStatus, ticketId: string, assignedTo?: string): string {
   switch (to) {
-    case "assigned":         return `${ticketId} assigned to field officer${assignedTo ? ` ${assignedTo}` : ""}.`;
-    case "work_in_progress": return `${ticketId} — work has started at the site.`;
-    case "proof_uploaded":   return `${ticketId} — officer submitted completion proof. Please review and rate.`;
-    case "resolved":         return `${ticketId} resolved! Tap to verify and earn civic points.`;
-    case "reopened":         return `${ticketId} returned for rework — authority rejected proof.`;
-    case "pending_approval": return `${ticketId} is pending authority approval.`;
+    case "assigned":         return `${ticketId} assigned to ward officer${assignedTo ? ` ${assignedTo}` : ""}.`;
+    case "work_in_progress": return `${ticketId} — field work has started at the site.`;
+    case "proof_uploaded":   return `${ticketId} — Stage 1 complete: final after-photo submitted. Pending Authority Verification.`;
+    case "pending_approval": return `${ticketId} — Authority verified & finished! Inspect photos, rate & confirm closure.`;
+    case "resolved":         return `${ticketId} closed & resolved after triple sign-off!`;
+    case "reopened":         return `${ticketId} returned for rework — needs re-inspection.`;
     default:                 return `${ticketId} status updated to ${to.replace(/_/g, " ")}.`;
   }
 }

@@ -18,6 +18,8 @@ import { findSimilarIssues, SimilarIssueMatch } from "@/lib/duplicateDetection";
 import { detectCategoryFromText } from "@/lib/voiceUtils";
 import { useSession } from "@/lib/session";
 import { CATEGORY_ICON_META, normalizeWardAndDistrict, resolveNonOverlappingCoords, isValidLatLng } from "@/lib/issueUtils";
+import { analyzeCivicIssueWithAI, extractWardNumber } from "@/lib/aiAnalyzer";
+import AiAnalysisCard from "@/components/AiAnalysisCard";
 
 interface Props {
   existingIssues: MapPinType[];
@@ -532,6 +534,23 @@ function Step3({
     setSpeechSupported(supported);
   }, []);
 
+  const liveAiPreview = useMemo(
+    () =>
+      analyzeCivicIssueWithAI({
+        image: preview ?? undefined,
+        title: title || `${CATEGORY_CONFIG[category].label} at ${wardName}`,
+        description,
+        category,
+        severity,
+        districtName,
+        wardName,
+        landmark,
+        lat,
+        lng,
+      }),
+    [preview, title, description, category, severity, districtName, wardName, landmark, lat, lng],
+  );
+
   const liveMatches = useMemo(
     () =>
       findSimilarIssues(
@@ -756,12 +775,19 @@ function Step3({
       <div className="bg-sky-50 border border-sky-200 rounded-xl px-3 py-2.5 flex items-start gap-2">
         <MapPinIcon size={14} className="text-sky-600 flex-shrink-0 mt-0.5" />
         <div>
-          <p className="text-xs font-bold text-sky-800">Auto-Routing</p>
+          <p className="text-xs font-bold text-sky-800">District → Ward Auto-Routing</p>
           <p className="text-xs text-sky-700">
-            Issue assigned to: <strong>{districtName} — {wardName}</strong> Municipal Team
+            Routed to <strong>{districtName} District Authority</strong> → Ward #{extractWardNumber(wardName)} ({wardName})
           </p>
         </div>
       </div>
+
+      {/* Live NagaraPulse AI Cost, Crew, Materials & Prevention Preview */}
+      <AiAnalysisCard
+        analysis={liveAiPreview}
+        compact
+        title="NagaraPulse AI Preview (Live Daily Index)"
+      />
 
       {/* Real-time Duplicate Detection Preview Card right above Submit */}
       <AnimatePresence>
@@ -862,21 +888,33 @@ function Step3({
 }
 
 // ── Ticket Receipt ─────────────────────────────────────────────────────────────
-function TicketReceipt({ ticketId, wardName, districtName, onClose }: {
-  ticketId: string; wardName: string; districtName: string; onClose: () => void;
+function TicketReceipt({
+  ticketId,
+  wardName,
+  districtName,
+  submittedIssue,
+  onClose,
+}: {
+  ticketId: string;
+  wardName: string;
+  districtName: string;
+  submittedIssue?: MapPinType | null;
+  onClose: () => void;
 }) {
   return (
     <motion.div
       initial={{ opacity: 0, scale: 0.9 }}
       animate={{ opacity: 1, scale: 1 }}
-      className="flex flex-col items-center text-center space-y-4 py-4"
+      className="flex flex-col items-center text-center space-y-4 py-2"
     >
-      <div className="w-16 h-16 rounded-full bg-emerald-100 flex items-center justify-center">
-        <CheckCircle2 size={32} className="text-emerald-600" />
+      <div className="w-14 h-14 rounded-full bg-emerald-100 flex items-center justify-center">
+        <CheckCircle2 size={30} className="text-emerald-600" />
       </div>
       <div>
-        <p className="text-lg font-black text-slate-900">Report Submitted!</p>
-        <p className="text-sm text-slate-500 mt-1">Your civic report has been registered</p>
+        <p className="text-lg font-black text-slate-900">Report Submitted &amp; AI Analyzed!</p>
+        <p className="text-xs text-slate-500 mt-0.5">
+          Routed to <strong>{districtName} District Authority</strong> · Ward #{extractWardNumber(wardName)}
+        </p>
       </div>
       <div className="bg-[#0F172A] text-white rounded-2xl p-4 w-full text-left space-y-2">
         <p className="text-xs text-white/50 uppercase tracking-wide">Official Ticket Receipt</p>
@@ -885,19 +923,24 @@ function TicketReceipt({ ticketId, wardName, districtName, onClose }: {
           <span>{wardName}</span>
           <span>{new Date().toLocaleDateString("en-IN")}</span>
         </div>
-        <p className="text-xs text-slate-400">{districtName} Municipal Corporation</p>
+        <p className="text-xs text-slate-400">{districtName} District Municipal Authority</p>
         <div className="flex items-center gap-2 mt-1">
           <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse" />
-          <span className="text-xs text-amber-400">Under Review — Field inspection within 48h</span>
+          <span className="text-xs text-amber-400">Queued for District Authority → Ward Dispatch</span>
         </div>
       </div>
+      {submittedIssue?.aiAnalysis && (
+        <div className="w-full text-left">
+          <AiAnalysisCard analysis={submittedIssue.aiAnalysis} />
+        </div>
+      )}
       <div className="bg-emerald-50 border border-emerald-200 rounded-xl px-4 py-3 w-full">
         <p className="text-xs text-emerald-700 font-semibold">🏅 +50 Civic Points added to your account</p>
-        <p className="text-xs text-emerald-600 mt-0.5">Earn more when the issue is resolved!</p>
+        <p className="text-xs text-emerald-600 mt-0.5">Earn +40 more when you complete Stage 3 verification after repair!</p>
       </div>
       <button onClick={onClose}
         className="w-full py-3 bg-slate-900 text-white rounded-xl font-semibold text-sm hover:bg-slate-800 transition-colors">
-        Close & View on Map
+        Close &amp; View on Map
       </button>
     </motion.div>
   );
@@ -912,6 +955,7 @@ export default function ReportDrawer({ existingIssues, onClose, onSubmit, onConf
   const [submitted, setSubmitted] = useState(false);
   const [ticketId] = useState(`#NGR-${Math.floor(8900 + Math.random() * 99)}`);
   const [dismissedDuplicates, setDismissedDuplicates] = useState(false);
+  const [submittedIssue, setSubmittedIssue] = useState<MapPinType | null>(null);
   // Full duplicate intercept on submit
   const [pendingSubmitArgs, setPendingSubmitArgs] = useState<{
     title: string;
@@ -984,6 +1028,21 @@ export default function ReportDrawer({ existingIssues, onClose, onSubmit, onConf
     );
     const reporter = user?.name ?? "Ramesh K.";
     const nowIso = new Date().toISOString();
+    const landmarkStr = locationData.landmark.trim() || loc.wardName;
+    const aiAnalysis = analyzeCivicIssueWithAI({
+      image: imgUrl,
+      title,
+      description,
+      category: categoryData.category,
+      severity: categoryData.severity,
+      rootCause: categoryData.rootCause,
+      districtName: loc.districtName,
+      wardName: loc.wardName,
+      landmark: landmarkStr,
+      lat: coords.lat,
+      lng: coords.lng,
+      confirmations: 0,
+    });
     const newIssue: MapPinType = {
       id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       ticketId,
@@ -991,7 +1050,7 @@ export default function ReportDrawer({ existingIssues, onClose, onSubmit, onConf
       categoryIcon: CATEGORY_ICON_META[categoryData.category].icon,
       title,
       rootCause: categoryData.rootCause,
-      landmark: locationData.landmark.trim() || loc.wardName,
+      landmark: landmarkStr,
       severity: categoryData.severity,
       status: "submitted",
       confirmations: 0,
@@ -1007,13 +1066,17 @@ export default function ReportDrawer({ existingIssues, onClose, onSubmit, onConf
       lng: coords.lng,
       districtId: loc.districtId,
       districtName: loc.districtName,
+      wardId: loc.wardId,
+      wardNumber: extractWardNumber(loc.wardName),
       wardName: loc.wardName,
       ward: loc.wardName,
       beforeImage: imgUrl,
+      aiAnalysis,
       isMine: true,
-      history: [{ at: nowIso, by: reporter, role: "citizen", action: "Issue reported" }],
+      history: [{ at: nowIso, by: reporter, role: "citizen", action: "Issue reported & analyzed by NagaraPulse AI" }],
     };
     onSubmit(newIssue);
+    setSubmittedIssue(newIssue);
     setSubmitted(true);
   };
 
@@ -1264,6 +1327,7 @@ export default function ReportDrawer({ existingIssues, onClose, onSubmit, onConf
               ticketId={ticketId}
               wardName={locationData.wardName}
               districtName={locationData.districtName}
+              submittedIssue={submittedIssue}
               onClose={onClose}
             />
           ) : (

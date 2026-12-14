@@ -24,6 +24,7 @@ interface Props {
   onConfirm: (id: string) => void;
   onViewResolved: (issue: MapPinType) => void;
   onPinFocus: (issue: MapPinType) => void;
+  onDelete?: (id: string) => void;
   collapsed: boolean;
   onToggleCollapse: () => void;
   onFilterWard: (wardName: string) => void;
@@ -51,6 +52,7 @@ export default function RightPanel({
   onConfirm,
   onViewResolved,
   onPinFocus,
+  onDelete,
   collapsed,
   onToggleCollapse,
   onFilterWard,
@@ -150,6 +152,7 @@ export default function RightPanel({
                     onFiltersChange={onFiltersChange}
                     onViewResolved={onViewResolved}
                     onPinFocus={onPinFocus}
+                    onDelete={onDelete}
                   />
                 )}
                 {tab === "passport" && (

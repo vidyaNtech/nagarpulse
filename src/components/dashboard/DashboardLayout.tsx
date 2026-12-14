@@ -48,6 +48,7 @@ export default function DashboardLayout() {
     getUserConfirmedIds,
     addIssueComment,
     submitNewIssue,
+    deleteIssue,
     citizenVerify,
     ensureCitySeedIssues,
   } = useIssues();
@@ -214,6 +215,17 @@ export default function DashboardLayout() {
     addIssueComment(id, user?.name ?? "Citizen", text);
   }, [addIssueComment, user?.name]);
 
+  const handleDeleteIssue = useCallback((id: string) => {
+    const ok = deleteIssue(id, currentUserPhone, currentUserId);
+    if (ok) {
+      if (selectedIssueId === id) setSelectedIssueId(null);
+      if (previewIssue?.id === id) setPreviewIssue(null);
+      if (proofModalIssue?.id === id) setProofModal(null);
+      setHypeToast("Report deleted from map and Authority queue.");
+      setTimeout(() => setHypeToast(null), 3500);
+    }
+  }, [deleteIssue, currentUserPhone, currentUserId, selectedIssueId, previewIssue?.id, proofModalIssue?.id]);
+
   const handleNewIssue = useCallback((issue: MapPin) => {
     const saved = submitNewIssue(issue);
     setFilters((prev) => ensureIssueVisibleInFilters(prev, saved));
@@ -363,6 +375,7 @@ export default function DashboardLayout() {
             onConfirm={handleConfirm}
             onViewResolved={(iss) => setProofModal(iss)}
             onPinFocus={handlePinFocus}
+            onDelete={handleDeleteIssue}
             collapsed={collapsed}
             onToggleCollapse={() => setCollapsed((c) => !c)}
             onFilterWard={handleFilterWard}
@@ -381,7 +394,7 @@ export default function DashboardLayout() {
             onConfirm={handleConfirm}
             onOpenExisting={handleOpenExistingFromDuplicate}
             onClose={() => setDrawerOpen(false)}
-            onSubmit={(issue) => { handleNewIssue(issue); setDrawerOpen(false); }}
+            onSubmit={(issue) => { handleNewIssue(issue); }}
           />
         )}
       </AnimatePresence>
@@ -467,6 +480,7 @@ export default function DashboardLayout() {
             currentUserId={currentUserId}
             onClose={() => setProofModal(null)}
             onVerify={handleVerify}
+            onDelete={handleDeleteIssue}
             onAddComment={handleAddComment}
             onConfirm={(id) => handleConfirm(id)}
             hasConfirmed={confirmedByMeIds.includes(proofModalIssue.id)}

@@ -6,13 +6,23 @@ import { motion } from "framer-motion";
 import {
   MapPin as MapPinIcon, Camera, Upload, Navigation, CheckCircle2,
   Loader2, Shield, Clock, AlertTriangle, Play, ArrowLeft, Smartphone,
-  FileText, ExternalLink, Lock,
+  FileText, ExternalLink, Lock, IndianRupee, Languages,
 } from "lucide-react";
 import { MapPin as MapPinType } from "@/lib/mockData";
 import { useIssues, FieldDispatchRecord, OfficerStamp } from "@/lib/issueStore";
 import { CATEGORY_CONFIG, STATUS_CONFIG, SEVERITY_CONFIG } from "@/lib/categoryConfig";
 import { checkGeoFence } from "@/lib/slaUtils";
-import { maskMobile } from "@/lib/officialRoster";
+import { maskMobile, REAL_TEST_PHONES } from "@/lib/officialRoster";
+import { analyzeCivicIssueWithAI, evaluateFundMisuse } from "@/lib/aiAnalyzer";
+import {
+  WORK_ORDER_LANGS,
+  WorkOrderLang,
+  CATEGORY_I18N,
+  STATUS_I18N,
+  getWorkOrderCopy,
+  translateProblemSummary,
+} from "@/lib/workOrderI18n";
+import AiAnalysisCard from "@/components/AiAnalysisCard";
 import GeoVerifyBadge from "@/components/GeoVerifyBadge";
 import SlaCountdown from "@/components/SlaCountdown";
 import { MapFilters } from "@/components/dashboard/MapFilterBar";
@@ -42,6 +52,11 @@ export default function FieldExecutionCard({ issue, dispatchRecord }: Props) {
 
   const [afterImg, setAfterImg] = useState(issue.afterImage ?? "");
   const [notes, setNotes] = useState(issue.fieldNotes ?? "");
+  const [woLang, setWoLang] = useState<WorkOrderLang>(dispatchRecord?.dispatchLang ?? "en");
+  const [expenseInput, setExpenseInput] = useState(
+    issue.claimedExpenseInr ? String(issue.claimedExpenseInr) : "",
+  );
+  const [billNote, setBillNote] = useState(issue.expenseBillNote ?? "");
   const [proofLat, setProofLat] = useState<number | undefined>(issue.proofLat);
   const [proofLng, setProofLng] = useState<number | undefined>(issue.proofLng);
   const [geoResult, setGeoResult] = useState<{ verified: boolean; distanceM: number } | null>(
@@ -52,15 +67,36 @@ export default function FieldExecutionCard({ issue, dispatchRecord }: Props) {
   const [locating, setLocating] = useState(false);
   const [acking, setAcking] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const [completed, setCompleted] = useState(issue.status === "proof_uploaded" || issue.status === "resolved");
+  const [completed, setCompleted] = useState(
+    issue.status === "proof_uploaded" || issue.status === "pending_approval" || issue.status === "resolved",
+  );
   const fileRef = useRef<HTMLInputElement>(null);
 
   const officerStamp: OfficerStamp = {
-    name: dispatchRecord?.subordinateName ?? issue.assignedTo ?? "Field Officer",
+    name: dispatchRecord?.subordinateName ?? issue.assignedTo ?? "Ward Field Officer",
     empId: dispatchRecord?.subordinateEmpId ?? issue.assignedToId,
-    designation: "Field Engineer",
+    designation: "Ward Dedicated Field Engineer",
   };
-  const officerMobile = dispatchRecord?.subordinateMobile ?? issue.assignedToMobile ?? "9880112244";
+  const officerMobile = dispatchRecord?.subordinateMobile ?? issue.assignedToMobile ?? REAL_TEST_PHONES[0];
+  const baseAi =
+    issue.aiAnalysis ??
+    analyzeCivicIssueWithAI({
+      image: issue.beforeImage,
+      title: issue.title,
+      description: issue.description,
+      category: issue.category,
+      severity: issue.severity,
+      rootCause: issue.rootCause,
+      districtName: issue.districtName ?? "Mysuru",
+      wardName: issue.wardName ?? "Ward 24 • Kuvempunagar",
+      landmark: issue.landmark,
+      lat: issue.lat,
+      lng: issue.lng,
+      confirmations: issue.confirmations,
+    });
+  const parsedExpense = expenseInput.trim() ? Number(expenseInput) : undefined;
+  const liveAudit = evaluateFundMisuse(baseAi.estimatedTotalCostInr, parsedExpense);
+  const liveAi = { ...baseAi, fundMisuseAudit: liveAudit };
   const authorityBy = dispatchRecord?.authorityName ?? issue.assignedBy ?? "Ward Authority";
   const authorityId = dispatchRecord?.authorityEmpId ?? issue.assignedById;
   const instructions =
@@ -71,6 +107,10 @@ export default function FieldExecutionCard({ issue, dispatchRecord }: Props) {
   const catCfg = CATEGORY_CONFIG[issue.category];
   const statCfg = STATUS_CONFIG[issue.status];
   const sevCfg = SEVERITY_CONFIG[issue.severity];
+  const copy = getWorkOrderCopy(woLang);
+  const localizedProblem = translateProblemSummary(issue, woLang);
+  const localizedCat = CATEGORY_I18N[issue.category]?.[woLang] ?? catCfg.label;
+  const localizedStatus = STATUS_I18N[issue.status]?.[woLang] ?? statCfg.label;
   const mapFilters: MapFilters = { status: "all", category: "", search: "", ward: "" };
 
   const handleFile = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -113,7 +153,16 @@ export default function FieldExecutionCard({ issue, dispatchRecord }: Props) {
     if (!afterImg || !notes.trim()) return;
     setSubmitting(true);
     await new Promise((r) => setTimeout(r, 650));
-    submitProof(issue.id, afterImg, notes.trim(), officerStamp, proofLat, proofLng);
+    submitProof(
+      issue.id,
+      afterImg,
+      notes.trim(),
+      officerStamp,
+      proofLat,
+      proofLng,
+      parsedExpense && Number.isFinite(parsedExpense) && parsedExpense > 0 ? parsedExpense : undefined,
+      billNote.trim() || undefined,
+    );
     setSubmitting(false);
     setCompleted(true);
   };
@@ -147,7 +196,7 @@ export default function FieldExecutionCard({ issue, dispatchRecord }: Props) {
             <div className="flex items-start justify-between gap-3">
               <div>
                 <p className="text-[11px] font-bold uppercase tracking-widest text-emerald-400">
-                  Mobile Field Dispatch Card
+                  {copy.headerBadge}
                 </p>
                 <p className="text-lg font-black font-mono mt-0.5">{issue.ticketId}</p>
               </div>
@@ -155,8 +204,32 @@ export default function FieldExecutionCard({ issue, dispatchRecord }: Props) {
                 className="px-2.5 py-1 rounded-full text-xs font-bold flex-shrink-0"
                 style={{ color: statCfg.color, background: statCfg.bg }}
               >
-                {statCfg.label}
+                {localizedStatus}
               </span>
+            </div>
+
+            {/* One-Tap Translate Work Order Bar */}
+            <div className="flex items-center justify-between gap-2 bg-white/10 border border-white/15 rounded-xl px-3 py-2 flex-wrap">
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-slate-200">
+                <Languages size={13} className="text-emerald-400" />
+                {copy.translateLabel}:
+              </span>
+              <div className="flex gap-1">
+                {WORK_ORDER_LANGS.map((l) => (
+                  <button
+                    key={l.key}
+                    type="button"
+                    onClick={() => setWoLang(l.key)}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors ${
+                      woLang === l.key
+                        ? "bg-emerald-500 text-white shadow-sm"
+                        : "bg-white/10 text-slate-200 hover:bg-white/20"
+                    }`}
+                  >
+                    {l.label}
+                  </button>
+                ))}
+              </div>
             </div>
 
             <div className="flex items-center justify-between gap-2 bg-white/10 border border-white/15 rounded-2xl px-3.5 py-2.5 text-xs">
@@ -186,7 +259,7 @@ export default function FieldExecutionCard({ issue, dispatchRecord }: Props) {
                   className="px-2.5 py-0.5 rounded-full text-xs font-bold"
                   style={{ color: catCfg.color, background: catCfg.bg }}
                 >
-                  {catCfg.label}
+                  {localizedCat}
                 </span>
                 <span
                   className="px-2.5 py-0.5 rounded-full text-xs font-bold"
@@ -196,11 +269,11 @@ export default function FieldExecutionCard({ issue, dispatchRecord }: Props) {
                 </span>
                 {issue.deadline && (
                   <span className="ml-auto text-xs text-slate-500 flex items-center gap-1 font-semibold">
-                    <Clock size={12} /> SLA: {issue.deadline}
+                    <Clock size={12} /> {copy.slaDeadline}: {issue.deadline}
                   </span>
                 )}
               </div>
-              <h1 className="text-base font-extrabold text-slate-900 leading-snug">{issue.title}</h1>
+              <h1 className="text-base font-extrabold text-slate-900 leading-snug">{localizedProblem}</h1>
               <p className="text-xs text-slate-600 leading-relaxed">{issue.description}</p>
               <SlaCountdown issue={issue} compact />
             </div>
@@ -208,10 +281,18 @@ export default function FieldExecutionCard({ issue, dispatchRecord }: Props) {
             {/* Authority Instructions */}
             <div className="bg-amber-50 border border-amber-200 rounded-2xl p-3.5 space-y-1">
               <p className="text-[11px] font-extrabold text-amber-900 uppercase tracking-wide flex items-center gap-1.5">
-                <Shield size={12} className="text-amber-700" /> Authority Instructions
+                <Shield size={12} className="text-amber-700" /> {copy.authorityInstructions}
               </p>
               <p className="text-xs text-amber-800 leading-relaxed">{instructions}</p>
             </div>
+
+            {/* NagaraPulse AI Work Plan, Crew, BOM & Daily Cost */}
+            <AiAnalysisCard
+              analysis={liveAi}
+              title={copy.aiSummaryTitle}
+              lang={woLang}
+              category={issue.category}
+            />
 
             {/* Rework warning if reopened */}
             {issue.status === "reopened" && issue.rejectionNote && (
@@ -282,11 +363,10 @@ export default function FieldExecutionCard({ issue, dispatchRecord }: Props) {
                 </div>
                 <div>
                   <p className="text-base font-extrabold text-emerald-950">
-                    Completion Proof Submitted!
+                    {copy.stage1DoneTitle}
                   </p>
                   <p className="text-xs text-emerald-700 mt-1 leading-relaxed">
-                    Shared ticket status updated to <strong>Proof Uploaded</strong>. Both the{" "}
-                    <strong>Ward Authority</strong> and <strong>Citizen</strong> have been notified for review &amp; rating.
+                    {copy.stage1DoneBody}
                   </p>
                 </div>
                 <div className="flex flex-col sm:flex-row gap-2 pt-1">
@@ -435,6 +515,30 @@ export default function FieldExecutionCard({ issue, dispatchRecord }: Props) {
                   />
                 </div>
 
+                {/* Optional Expense Claim / Vendor Bill (triggers live AI Fund Misuse Audit) */}
+                <div className="bg-slate-50 border border-slate-200 rounded-2xl p-3.5 space-y-2.5">
+                  <label className="block text-xs font-bold text-slate-600 uppercase tracking-wide flex items-center gap-1.5">
+                    <IndianRupee size={12} className="text-indigo-600" /> 4. Optional Expense Bill (AI Fund Misuse Check)
+                  </label>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <input
+                      type="number"
+                      min={0}
+                      value={expenseInput}
+                      onChange={(e) => setExpenseInput(e.target.value)}
+                      placeholder={`AI Est: ₹${baseAi.estimatedTotalCostInr}`}
+                      className="px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    />
+                    <input
+                      type="text"
+                      value={billNote}
+                      onChange={(e) => setBillNote(e.target.value)}
+                      placeholder="Bill ref / vendor note (optional)"
+                      className="px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    />
+                  </div>
+                </div>
+
                 <button
                   type="submit"
                   disabled={submitting || !canSubmit}
@@ -442,11 +546,11 @@ export default function FieldExecutionCard({ issue, dispatchRecord }: Props) {
                 >
                   {submitting ? (
                     <>
-                      <Loader2 size={16} className="animate-spin" /> Submitting Completion Proof…
+                      <Loader2 size={16} className="animate-spin" /> Submitting Final Photo…
                     </>
                   ) : (
                     <>
-                      <CheckCircle2 size={16} /> Submit Completion Proof
+                      <CheckCircle2 size={16} /> {copy.submitDoneBtn}
                     </>
                   )}
                 </button>

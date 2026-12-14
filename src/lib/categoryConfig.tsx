@@ -74,10 +74,10 @@ export const STATUS_CONFIG: Record<
     ring: "#d97706",
   },
   pending_approval: {
-    label: "Pending Approval",
-    color: "#d97706",
-    bg: "#fef3c7",
-    ring: "#d97706",
+    label: "Pending Citizen Confirmation",
+    color: "#7c3aed",
+    bg: "#ede9fe",
+    ring: "#7c3aed",
   },
   work_in_progress: {
     label: "Work In Progress",
@@ -86,13 +86,13 @@ export const STATUS_CONFIG: Record<
     ring: "#2563eb",
   },
   proof_uploaded: {
-    label: "Proof Uploaded",
+    label: "Pending Authority Verification",
     color: "#0891b2",
     bg: "#cffafe",
     ring: "#0891b2",
   },
   resolved: {
-    label: "Resolved ✓",
+    label: "Closed / Resolved ✓",
     color: "#059669",
     bg: "#d1fae5",
     ring: "#059669",

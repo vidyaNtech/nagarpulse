@@ -24,7 +24,7 @@ const KEY = "nagarPulse_citizenRegistry_v1";
 
 /** Pre-seeded demo account — always present */
 export const DEMO_CITIZEN: CitizenAccount = {
-  mobile:       "9876543210",
+  mobile:       "8618130718",
   name:         "Ramesh Kumar",
   password:     "Demo@1234",
   address:      "12/3, 8th Cross, Kuvempunagar, Mysuru",

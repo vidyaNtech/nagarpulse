@@ -3,6 +3,7 @@ import "./globals.css";
 import { SessionProvider } from "@/lib/session";
 import { IssueProvider } from "@/lib/issueStore";
 import { NotificationProvider } from "@/lib/notificationStore";
+import NagaraPulseAssistant from "@/components/NagaraPulseAssistant";
 
 export const metadata: Metadata = {
   title: "NagarPulse — Transparent Ward Governance & Civic Action Portal",
@@ -17,6 +18,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           <NotificationProvider>
             <IssueProvider>
               {children}
+              <NagaraPulseAssistant />
             </IssueProvider>
           </NotificationProvider>
         </SessionProvider>

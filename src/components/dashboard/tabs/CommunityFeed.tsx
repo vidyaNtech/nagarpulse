@@ -243,7 +243,7 @@ export default function CommunityFeed({
                   <MapPinIcon size={12} />
                 </button>
 
-                {issue.status === "resolved" || issue.status === "proof_uploaded" ? (
+                {issue.status === "resolved" || issue.status === "pending_approval" || issue.status === "proof_uploaded" ? (
                   <button
                     type="button"
                     onClick={(e) => {
@@ -252,7 +252,7 @@ export default function CommunityFeed({
                     }}
                     className="flex items-center gap-1 px-2.5 py-1 bg-emerald-50 border border-emerald-200 text-emerald-700 rounded-lg text-xs font-semibold hover:bg-emerald-100 transition-colors"
                   >
-                    <Eye size={11} /> View Proof
+                    <Eye size={11} /> {isOwn && issue.status === "pending_approval" ? "Verify & Close" : "View Proof"}
                   </button>
                 ) : isOwn ? (
                   <span className="px-2 py-1 rounded-lg bg-slate-100 text-slate-500 text-[11px] font-semibold">

@@ -1,4 +1,13 @@
 import { Role } from "./types";
+import { KARNATAKA_DISTRICTS } from "./karnatakaData";
+
+/** Exclusively authorized real Indian mobile numbers used across NagarPulse */
+export const REAL_TEST_PHONES = [
+  "7337760591",
+  "8431336530",
+  "8431344179",
+  "8618130718",
+] as const;
 
 export interface OfficialRosterMember {
   empId: string;
@@ -17,103 +26,88 @@ export interface OfficialRosterMember {
   email?: string;
 }
 
-export const OFFICIAL_ROSTER: OfficialRosterMember[] = [
-  // ── Authority Officers ───────────────────────────────────────────────────────
+const FEATURED_DISTRICT_AUTHORITIES: OfficialRosterMember[] = [
   {
-    empId: "MCC-AUTH-024",
+    empId: "MYS-AUTH-001",
     role: "authority",
     name: "Ananya Rao",
     initials: "AR",
-    designation: "Ward Commissioner",
-    department: "Municipal Administration & Ward Governance",
+    designation: "District Municipal Commissioner",
+    department: "District Civic Administration (All Wards)",
     districtId: "mysuru",
     districtName: "Mysuru",
     wardId: "mys_03",
-    wardName: "Ward 24 • Kuvempunagar",
-    assignedWards: ["Ward 24 • Kuvempunagar"],
-    mobile: "9845128910",
+    wardName: "Mysuru District • All 8 Wards",
+    assignedWards: (KARNATAKA_DISTRICTS.find((d) => d.id === "mysuru")?.wards ?? []).map((w) => w.name),
+    mobile: REAL_TEST_PHONES[0],
     password: "Auth@2024!",
-    email: "commissioner.w24@mysuru.gov.in",
+    email: "commissioner@mysuru.gov.in",
   },
   {
-    empId: "MCC-AUTH-018",
-    role: "authority",
-    name: "Rajeshwari Kulkarni",
-    initials: "RK",
-    designation: "Executive Engineer",
-    department: "Roads & Stormwater Infrastructure",
-    districtId: "mysuru",
-    districtName: "Mysuru",
-    wardId: "mys_02",
-    wardName: "Ward 10 • Bogadi",
-    assignedWards: ["Ward 10 • Bogadi", "Ward 24 • Kuvempunagar"],
-    mobile: "9900454321",
-    password: "Exec@2024!",
-    email: "ee.roads@mysuru.gov.in",
-  },
-  {
-    empId: "BBMP-AUTH-011",
+    empId: "BLR-AUTH-001",
     role: "authority",
     name: "Siddharth Gowda",
     initials: "SG",
-    designation: "Zonal Joint Commissioner",
-    department: "Urban Civic Operations",
+    designation: "District Chief Commissioner",
+    department: "Bengaluru Urban Civic Governance",
     districtId: "bengaluru_urban",
     districtName: "Bengaluru Urban",
     wardId: "bng_03",
-    wardName: "Ward 11 • Jayanagar",
-    assignedWards: ["Ward 11 • Jayanagar"],
-    mobile: "9740117788",
+    wardName: "Bengaluru Urban District • All 10 Wards",
+    assignedWards: (KARNATAKA_DISTRICTS.find((d) => d.id === "bengaluru_urban")?.wards ?? []).map((w) => w.name),
+    mobile: REAL_TEST_PHONES[1],
     password: "Zone@2024!",
-    email: "jcomm.south@bbmp.gov.in",
+    email: "commissioner@bbmp.gov.in",
   },
+  {
+    empId: "SHV-AUTH-001",
+    role: "authority",
+    name: "Rajeshwari Kulkarni",
+    initials: "RK",
+    designation: "District Urban Commissioner",
+    department: "Shivamogga Municipal Administration",
+    districtId: "shivamogga",
+    districtName: "Shivamogga",
+    wardId: "shv_04",
+    wardName: "Shivamogga District • All 4 Wards",
+    assignedWards: (KARNATAKA_DISTRICTS.find((d) => d.id === "shivamogga")?.wards ?? []).map((w) => w.name),
+    mobile: REAL_TEST_PHONES[2],
+    password: "Exec@2024!",
+    email: "commissioner@shivamogga.gov.in",
+  },
+];
 
-  // ── Subordinate Field Officers ───────────────────────────────────────────────
-  {
-    empId: "MCC-SUB-104",
-    role: "subordinate",
-    name: "Vikram S.",
-    initials: "VS",
-    designation: "Junior Field Engineer",
-    department: "Ward 24 Civil & Drainage Maintenance",
-    districtId: "mysuru",
-    districtName: "Mysuru",
-    wardId: "mys_03",
-    wardName: "Ward 24 • Kuvempunagar",
-    assignedWards: ["Ward 24 • Kuvempunagar"],
-    mobile: "9880112244",
-    password: "Field@2024!",
-  },
-  {
-    empId: "MUN-JE-1042",
-    role: "subordinate",
-    name: "Vikram S.",
-    initials: "VS",
-    designation: "Junior Field Engineer",
-    department: "Ward 24 Civil & Drainage Maintenance",
-    districtId: "mysuru",
-    districtName: "Mysuru",
-    wardId: "mys_03",
-    wardName: "Ward 24 • Kuvempunagar",
-    assignedWards: ["Ward 24 • Kuvempunagar"],
-    mobile: "9880112244",
-    password: "Field@2024!",
-  },
-  {
-    empId: "MUN-JE-2031",
-    role: "subordinate",
-    name: "Meena R.",
-    initials: "MR",
-    designation: "Assistant Field Engineer",
-    department: "Streetlight & Electrical Operations",
-    districtId: "mysuru",
-    districtName: "Mysuru",
-    wardId: "mys_03",
-    wardName: "Ward 24 • Kuvempunagar",
-    assignedWards: ["Ward 24 • Kuvempunagar"],
-    mobile: "9844776655",
-    password: "Light@2024!",
-  },
+const EXTRA_DISTRICT_AUTHORITIES: OfficialRosterMember[] = KARNATAKA_DISTRICTS.filter(
+  (d) => !["mysuru", "bengaluru_urban", "shivamogga"].includes(d.id),
+).map((dist, idx) => {
+  const code = dist.id.slice(0, 3).toUpperCase();
+  const officerNames = [
+    "Prakash Hegde", "Nandini Shetty", "Mahesh Patil", "Deepa Desai",
+    "Harish Naik", "Kavya Urs", "Srinivas Bhat", "Lakshmi Nadig",
+  ];
+  const name = officerNames[idx % officerNames.length];
+  const initials = name.split(" ").map((p) => p[0]).join("").slice(0, 2).toUpperCase();
+  return {
+    empId: `${code}-AUTH-001`,
+    role: "authority",
+    name,
+    initials,
+    designation: "District Municipal Authority",
+    department: `${dist.name} District Governance`,
+    districtId: dist.id,
+    districtName: dist.name,
+    wardId: dist.wards[0]?.id ?? "",
+    wardName: `${dist.name} District • All ${dist.wards.length} Wards`,
+    assignedWards: dist.wards.map((w) => w.name),
+    mobile: REAL_TEST_PHONES[(idx + 3) % REAL_TEST_PHONES.length],
+    password: "Auth@2024!",
+    email: `commissioner@${dist.id}.gov.in`,
+  };
+});
+
+export const OFFICIAL_ROSTER: OfficialRosterMember[] = [
+  ...FEATURED_DISTRICT_AUTHORITIES,
+  ...EXTRA_DISTRICT_AUTHORITIES,
 ];
 
 export function maskMobile(mobile: string): string {

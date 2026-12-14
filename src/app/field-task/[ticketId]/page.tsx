@@ -1,26 +1,106 @@
 "use client";
-import { Suspense } from "react";
+import { Suspense, useEffect, useMemo } from "react";
 import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
 import { AlertTriangle, ArrowLeft, Shield } from "lucide-react";
 import { useIssues } from "@/lib/issueStore";
+import { parseDispatchToken, buildIssueFromTokenPayload } from "@/lib/dispatchToken";
+import { analyzeCivicIssueWithAI, extractWardNumber } from "@/lib/aiAnalyzer";
 import FieldExecutionCard from "@/components/subordinate/FieldExecutionCard";
 
 function FieldTaskInner() {
   const params = useParams<{ ticketId: string }>();
   const searchParams = useSearchParams();
   const token = searchParams.get("token") ?? "";
-  const { dispatches, findIssueBySlug } = useIssues();
+  const slug = params?.ticketId ?? "";
+  const { isHydrated, dispatches, findIssueBySlug, registerTokenIssue } = useIssues();
 
-  const issue = params?.ticketId ? findIssueBySlug(params.ticketId) : undefined;
-  const dispatchRecord = issue
-    ? dispatches.find((d) => d.issueId === issue.id)
-    : undefined;
+  const storedIssue = slug ? findIssueBySlug(slug) : undefined;
+  const parsedToken = useMemo(
+    () => (token ? parseDispatchToken(token, slug) : null),
+    [token, slug],
+  );
 
-  const expectedToken = dispatchRecord?.token ?? issue?.dispatchToken;
-  const tokenValid = !!issue && !!expectedToken && token === expectedToken;
+  // Sync reconstructed token payload into local state/store if opened in fresh incognito or mobile device
+  useEffect(() => {
+    if (isHydrated && parsedToken && token && slug) {
+      registerTokenIssue(token, slug);
+    }
+  }, [isHydrated, parsedToken, token, slug, registerTokenIssue]);
 
-  if (!issue || !tokenValid) {
+  const effectiveIssue = useMemo(() => {
+    if (storedIssue) return storedIssue;
+    if (!parsedToken) return undefined;
+    const base = buildIssueFromTokenPayload(parsedToken);
+    return {
+      ...base,
+      aiAnalysis: analyzeCivicIssueWithAI({
+        image: base.beforeImage,
+        title: base.title,
+        description: base.description,
+        category: base.category,
+        severity: base.severity,
+        districtName: base.districtName ?? parsedToken.district,
+        wardName: base.wardName ?? parsedToken.ward,
+        landmark: base.landmark,
+        lat: base.lat,
+        lng: base.lng,
+      }),
+    };
+  }, [storedIssue, parsedToken]);
+
+  const dispatchRecord = useMemo(() => {
+    if (effectiveIssue) {
+      const existing = dispatches.find((d) => d.issueId === effectiveIssue.id);
+      if (existing) return existing;
+    }
+    if (!parsedToken || !effectiveIssue) return undefined;
+    return {
+      id: `disp_tok_${parsedToken.ts}`,
+      ticketId: effectiveIssue.ticketId,
+      issueId: effectiveIssue.id,
+      title: effectiveIssue.title,
+      category: effectiveIssue.category,
+      districtName: parsedToken.district,
+      wardNumber: extractWardNumber(parsedToken.ward),
+      wardName: parsedToken.ward,
+      landmark: parsedToken.landmark,
+      lat: parsedToken.lat,
+      lng: parsedToken.lng,
+      deadline: parsedToken.deadline,
+      priority: parsedToken.priority,
+      subordinateName: parsedToken.subordinateName,
+      subordinateEmpId: parsedToken.subordinateEmpId,
+      subordinateMobile: parsedToken.subordinatePhone,
+      authorityName: parsedToken.authorityName ?? "District Authority",
+      authorityEmpId: parsedToken.authorityEmpId,
+      instructions: parsedToken.instructions,
+      aiWorkers: effectiveIssue.aiAnalysis?.workforce.totalWorkers,
+      aiMaterialsText: effectiveIssue.aiAnalysis?.materials.map((m) => `${m.name} (${m.quantity})`).join(", "),
+      aiBudgetInr: effectiveIssue.aiAnalysis?.estimatedTotalCostInr,
+      aiPermanentFix: effectiveIssue.aiAnalysis?.permanentFixPlan,
+      token,
+      magicLink: `/field-task/${encodeURIComponent(slug)}?token=${encodeURIComponent(token)}`,
+      dispatchLang: parsedToken.lang,
+      dispatchedAt: new Date(parsedToken.ts).toISOString(),
+    };
+  }, [effectiveIssue, dispatches, parsedToken, slug, token]);
+
+  const expectedToken = dispatchRecord?.token ?? storedIssue?.dispatchToken;
+  const legacySeedMatch = Boolean(storedIssue && expectedToken && token === expectedToken);
+  const selfVerifyingMatch = Boolean(parsedToken);
+  const tokenValid = legacySeedMatch || selfVerifyingMatch;
+
+  // Wait for client hydration before concluding a token isn't found in localStorage
+  if (!isHydrated && !selfVerifyingMatch) {
+    return (
+      <div className="min-h-screen bg-slate-100 flex items-center justify-center text-sm text-slate-500">
+        Verifying field dispatch link…
+      </div>
+    );
+  }
+
+  if (!effectiveIssue || !tokenValid) {
     return (
       <div className="min-h-screen bg-slate-100 flex items-center justify-center p-4">
         <div className="max-w-md w-full bg-white rounded-3xl border border-slate-200 shadow-xl p-6 text-center space-y-4">
@@ -49,7 +129,7 @@ function FieldTaskInner() {
     );
   }
 
-  return <FieldExecutionCard issue={issue} dispatchRecord={dispatchRecord} />;
+  return <FieldExecutionCard issue={effectiveIssue} dispatchRecord={dispatchRecord} />;
 }
 
 export default function FieldTaskPage() {

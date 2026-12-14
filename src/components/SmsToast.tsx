@@ -17,6 +17,7 @@ import { translations } from "@/lib/i18n";
 import { FieldDispatchRecord, buildDispatchMessage } from "@/lib/issueStore";
 import { CATEGORY_CONFIG } from "@/lib/categoryConfig";
 import { maskMobile } from "@/lib/officialRoster";
+import { WORK_ORDER_LANGS, WorkOrderLang } from "@/lib/workOrderI18n";
 
 interface Props {
   mobile?: string;
@@ -29,7 +30,14 @@ interface Props {
 export default function SmsToast({ mobile = "", otp, dispatch, onDismiss, lang = "en" }: Props) {
   const t = translations[lang];
   const [visible, setVisible] = useState(true);
+  const [woLang, setWoLang] = useState<WorkOrderLang>(dispatch?.dispatchLang ?? "en");
   const durationSec = dispatch ? 28 : 15;
+
+  useEffect(() => {
+    if (dispatch?.dispatchLang) {
+      setWoLang(dispatch.dispatchLang);
+    }
+  }, [dispatch?.dispatchLang]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -52,7 +60,7 @@ export default function SmsToast({ mobile = "", otp, dispatch, onDismiss, lang =
       ? `${window.location.origin}${dispatch.magicLink}`
       : dispatch?.magicLink ?? "";
   const dispatchMessage = dispatch
-    ? dispatch.dispatchMessage ?? buildDispatchMessage(dispatch, fullMagicUrl)
+    ? buildDispatchMessage(dispatch, fullMagicUrl, woLang)
     : "";
   const whatsappUrl = dispatch
     ? `https://wa.me/91${digits10}?text=${encodeURIComponent(dispatchMessage)}`
@@ -126,12 +134,17 @@ export default function SmsToast({ mobile = "", otp, dispatch, onDismiss, lang =
                 <p className="text-xs font-bold text-slate-800 leading-snug">{dispatch.title}</p>
                 <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-slate-500">
                   <span className="flex items-center gap-1">
-                    <MapPin size={10} /> {dispatch.landmark} ({dispatch.wardName})
+                    <MapPin size={10} /> {dispatch.districtName} · Ward #{dispatch.wardNumber} ({dispatch.wardName})
                   </span>
                   <span className="flex items-center gap-1">
                     <Calendar size={10} /> SLA: {dispatch.deadline}
                   </span>
                 </div>
+                {(dispatch.aiWorkers || dispatch.aiBudgetInr) && (
+                  <p className="text-[11px] font-semibold text-indigo-800 bg-indigo-50 border border-indigo-200 rounded-lg px-2 py-1 mt-1">
+                    AI Work Order: {dispatch.aiWorkers ?? 2} workers · Daily Est. ₹{(dispatch.aiBudgetInr ?? 0).toLocaleString("en-IN")}
+                  </p>
+                )}
                 {dispatch.instructions && (
                   <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2 py-1 mt-1">
                     Note: {dispatch.instructions}
@@ -146,6 +159,28 @@ export default function SmsToast({ mobile = "", otp, dispatch, onDismiss, lang =
                     ? `Real SMS delivered via TextBee to ${masked}`
                     : `Simulated SMS ready (add TEXTBEE_API_KEY for live carrier SMS)`}
                 </span>
+              </div>
+
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                  Translate WhatsApp Work Order:
+                </span>
+                <div className="flex gap-1">
+                  {WORK_ORDER_LANGS.map((l) => (
+                    <button
+                      key={l.key}
+                      type="button"
+                      onClick={() => setWoLang(l.key)}
+                      className={`px-2 py-0.5 rounded-md text-[10px] font-bold border transition-colors ${
+                        woLang === l.key
+                          ? "bg-emerald-600 text-white border-emerald-600"
+                          : "bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100"
+                      }`}
+                    >
+                      {l.label}
+                    </button>
+                  ))}
+                </div>
               </div>
 
               <div className="grid grid-cols-2 gap-2">
