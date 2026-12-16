@@ -46,6 +46,7 @@ export default function FieldStaffPanel({
   const districtWards = district?.wards ?? [{ id: authorityWardId, name: authorityWardName, lat: 12.3, lng: 76.6 }];
 
   const [editingWardId, setEditingWardId] = useState<string | null>(null);
+  const [targetWardId, setTargetWardId] = useState<string>("");
   const [name, setName] = useState("");
   const [empId, setEmpId] = useState("");
   const [designation, setDesignation] = useState("");
@@ -59,6 +60,7 @@ export default function FieldStaffPanel({
     const wardNo = extractWardNumber(wardName);
     const code = districtId.slice(0, 3).toUpperCase();
     setEditingWardId(wardId);
+    setTargetWardId(wardId);
     setName(existing?.name ?? "");
     setEmpId(existing?.empId ?? `${code}-WD${wardNo.padStart(2, "0")}-JE`);
     setDesignation(existing?.designation ?? `Ward ${wardNo} Dedicated Field Engineer`);
@@ -68,14 +70,17 @@ export default function FieldStaffPanel({
     setSavedMsg("");
   };
 
-  const handleSaveWardSub = (e: React.FormEvent, wardId: string, wardName: string) => {
+  const handleSaveWardSub = (e: React.FormEvent, defaultWardId: string, defaultWardName: string) => {
     e.preventDefault();
     setFormError("");
+    const chosenWard =
+      districtWards.find((w) => w.id === targetWardId) ??
+      { id: defaultWardId, name: defaultWardName };
     const result = upsertWardSubordinate({
       districtId,
       districtName,
-      wardId,
-      wardName,
+      wardId: chosenWard.id,
+      wardName: chosenWard.name,
       name,
       empId,
       mobile,
@@ -88,7 +93,7 @@ export default function FieldStaffPanel({
       return;
     }
     setSavedMsg(
-      `Saved ${result.member.name} (${result.member.empId}) → ${wardName} (+91 ${result.member.mobile}).`,
+      `Saved ${result.member.name} (${result.member.empId}) → ${chosenWard.name} (+91 ${result.member.mobile}). Persisted across sessions.`,
     );
     setEditingWardId(null);
   };
@@ -239,13 +244,29 @@ export default function FieldStaffPanel({
                     <ShieldCheck size={12} className="text-amber-600" />
                     Assign Subordinate for {ward.name}
                   </p>
+                  <div className="space-y-1">
+                    <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wide">
+                      Ward Assignment
+                    </label>
+                    <select
+                      value={targetWardId || ward.id}
+                      onChange={(e) => setTargetWardId(e.target.value)}
+                      className="w-full px-2.5 py-2 min-h-[44px] bg-white border border-slate-200 rounded-lg text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-amber-500"
+                    >
+                      {districtWards.map((dw) => (
+                        <option key={dw.id} value={dw.id}>
+                          {dw.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     <input
                       type="text"
                       value={name}
                       onChange={(e) => setName(e.target.value)}
                       placeholder="Officer Full Name"
-                      className="px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-amber-500"
+                      className="px-2.5 py-2 min-h-[44px] bg-white border border-slate-200 rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-amber-500"
                       required
                     />
                     <input
@@ -253,7 +274,7 @@ export default function FieldStaffPanel({
                       value={empId}
                       onChange={(e) => setEmpId(e.target.value.toUpperCase())}
                       placeholder="Staff ID (e.g. MYS-WD24-JE)"
-                      className="px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-mono uppercase focus:outline-none focus:ring-2 focus:ring-amber-500"
+                      className="px-2.5 py-2 min-h-[44px] bg-white border border-slate-200 rounded-lg text-xs font-mono uppercase focus:outline-none focus:ring-2 focus:ring-amber-500"
                       required
                     />
                   </div>
@@ -261,7 +282,7 @@ export default function FieldStaffPanel({
                     <select
                       value={department}
                       onChange={(e) => setDepartment(e.target.value as FieldDepartment)}
-                      className="px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-amber-500"
+                      className="px-2.5 py-2 min-h-[44px] bg-white border border-slate-200 rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-amber-500"
                     >
                       {FIELD_DEPARTMENTS.map((d) => (
                         <option key={d} value={d}>{d}</option>
@@ -274,7 +295,7 @@ export default function FieldStaffPanel({
                       value={mobile}
                       onChange={(e) => setMobile(e.target.value.replace(/\D/g, "").slice(0, 10))}
                       placeholder="10-digit mobile"
-                      className="px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-mono focus:outline-none focus:ring-2 focus:ring-amber-500"
+                      className="px-2.5 py-2 min-h-[44px] bg-white border border-slate-200 rounded-lg text-xs font-mono focus:outline-none focus:ring-2 focus:ring-amber-500"
                       required
                     />
                   </div>
@@ -303,9 +324,9 @@ export default function FieldStaffPanel({
                   )}
                   <button
                     type="submit"
-                    className="w-full py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold transition-colors"
+                    className="w-full py-2.5 min-h-[44px] rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold transition-colors"
                   >
-                    Save Ward #{wardNumber} Officer
+                    Save Ward #{extractWardNumber((districtWards.find((w) => w.id === targetWardId) ?? ward).name)} Officer
                   </button>
                 </form>
               ) : subordinate ? (

@@ -31,6 +31,7 @@ export interface MapPin {
   status: IssueStatus;
   confirmations: number;
   reportedBy: string;
+  reporterName?: string;
   reportedByMobile?: string;
   reporterId?: string;
   reporterPhone?: string;
@@ -52,10 +53,15 @@ export interface MapPin {
   fieldNotes?: string;
   claimedExpenseInr?: number;
   expenseBillNote?: string;
+  expenseReceipts?: { name: string; dataUrl: string }[];
   rejectionNote?: string;
+  assignedWard?: string;
   assignedTo?: string;
   assignedToId?: string;
   assignedToMobile?: string;
+  assignedSubordinateId?: string;
+  assignedSubordinateName?: string;
+  assignedSubordinatePhone?: string;
   assignedBy?: string;
   assignedById?: string;
   authorityVerifiedAt?: string;
@@ -87,6 +93,26 @@ export interface MapPin {
   // citizen post-resolution feedback
   citizenRating?: number;        // 1-5 stars
   citizenFeedback?: string;      // text feedback
+  ratedAt?: string;              // ISO timestamp when citizen submitted rating
+  // official delay & time-extension updates
+  extraTimeHours?: number;
+  extraTimeLabel?: string;
+  delayReason?: string;
+  delayUpdatedAt?: string;
+  delayUpdatedBy?: string;
+  delayUpdatedByRole?: "authority" | "subordinate";
+  delayReports?: DelayReportEntry[];
+}
+
+export interface DelayReportEntry {
+  id: string;
+  at: string;
+  by: string;
+  empId?: string;
+  role: "authority" | "subordinate";
+  reason: string;
+  extraHours: number;
+  extraTimeLabel: string;
 }
 
 export interface IssueComment {

@@ -29,11 +29,12 @@ interface SpeechRecInstance extends EventTarget {
 }
 
 function defaultSuggestionsForLang(l: WorkOrderLang): string[] {
-  if (l === "kn") return ["NGR-SHV-4102", "NGR-W24-8744", "ದುರುಪಯೋಗ ಬಿಲ್‌ಗಳನ್ನು ತೋರಿಸಿ"];
-  if (l === "hi") return ["NGR-SHV-4102", "NGR-W24-8744", "दुरुपयोग बिल दिखाएं"];
+  if (l === "kn") return ["ಶಿವಮೊಗ್ಗ ವರದಿ ಸ್ಥಿತಿ", "ಕರ್ನಾಟಕ ಒಟ್ಟು ವರದಿಗಳು?", "NGR-SHV-4102"];
+  if (l === "hi") return ["शिवमोग्गा रिपोर्ट स्थिति", "कर्नाटक में कुल रिपोर्ट्स?", "NGR-SHV-4102"];
   return [
-    "Tell me about NGR-SHV-4102",
-    "Tell me about NGR-W24-8744",
+    "How many reports in shimoga today?",
+    "How many reports all over Karnataka?",
+    "Which ward has most problems?",
     "Show flagged fund misuse bills",
   ];
 }

@@ -8,10 +8,10 @@ import {
 } from "lucide-react";
 import { MapPin as MapPinType, STATUS_STAGES, IssueStatus } from "@/lib/mockData";
 import { CATEGORY_CONFIG, SEVERITY_CONFIG, STATUS_CONFIG } from "@/lib/categoryConfig";
-import { isIssueOwnedByUser } from "@/lib/civicScore";
+import { isIssueOwnedByUser, normalizeOwnerKey } from "@/lib/civicScore";
 import { useLanguage } from "@/lib/languageStore";
 import GeoVerifyBadge from "@/components/GeoVerifyBadge";
-import AiAnalysisCard from "@/components/AiAnalysisCard";
+import CitizenAiEstimateCard from "@/components/CitizenAiEstimateCard";
 
 interface Props {
   issue: MapPinType;
@@ -148,7 +148,9 @@ function AuditTimeline({ issue }: { issue: MapPinType }) {
             <div key={i} className="relative">
               <div className={`absolute -left-5 top-0.5 w-2.5 h-2.5 rounded-full ${roleColors[h.role] ?? "bg-slate-400"} ring-2 ring-white`} />
               <p className="text-xs font-semibold text-slate-800">{h.action}</p>
-              {h.note && <p className="text-xs text-slate-500 mt-0.5 italic">&quot;{h.note}&quot;</p>}
+              {h.note && !h.note.startsWith("Claimed Expense:") && (
+                <p className="text-xs text-slate-500 mt-0.5 italic">&quot;{h.note}&quot;</p>
+              )}
               <p className="text-xs text-slate-400 mt-0.5">
                 {h.by} &middot; {new Date(h.at).toLocaleString("en-IN", { dateStyle: "short", timeStyle: "short" })}
               </p>
@@ -278,7 +280,8 @@ export default function ResolvedProofModal({
   const hasAfter = !!issue.afterImage?.trim();
   const hasProofPhotos =
     (issue.status === "proof_uploaded" || issue.status === "pending_approval" || issue.status === "resolved") && hasAfter;
-  const isOwner = isIssueOwnedByUser(issue, currentUserPhone, currentUserId);
+  const normalizedUserKey = normalizeOwnerKey(currentUserPhone, currentUserId);
+  const isOwner = isIssueOwnedByUser(issue, normalizedUserKey || currentUserPhone, currentUserId);
   const alreadyVerified = issue.status === "resolved";
   // STRICT TRIPLE-SIGN-OFF: Only Stage 2 verified (`pending_approval`) + afterImage + original citizen unlocks Stage 3 closure
   const canVerifyAndRate = issue.status === "pending_approval" && hasAfter && isOwner && !alreadyVerified;
@@ -364,8 +367,35 @@ export default function ResolvedProofModal({
           {/* Progress tracker whenever ticket is not yet Closed/Resolved */}
           {issue.status !== "resolved" && <StatusProgressTracker status={issue.status} />}
 
-          {/* NagaraPulse AI Assessment & Cost Audit */}
-          {issue.aiAnalysis && <AiAnalysisCard analysis={issue.aiAnalysis} compact category={issue.category} />}
+          {/* Citizen AI Image & Severity Minimum Time-to-Resolve Estimate (internal municipal cost/crew/audit excluded) */}
+          <CitizenAiEstimateCard
+            image={issue.beforeImage}
+            category={issue.category}
+            severity={issue.severity}
+            title={issue.title}
+            description={issue.description}
+            landmark={issue.landmark}
+            extraTimeHours={issue.extraTimeHours}
+            extraTimeLabel={issue.extraTimeLabel}
+            delayReason={issue.delayReason}
+            delayUpdatedBy={issue.delayUpdatedBy}
+          />
+
+          {(issue.assignedSubordinateName || issue.assignedTo) && (
+            <div className="bg-blue-50 border border-blue-200 rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs text-blue-900 flex-wrap">
+              <span>
+                👷 <strong>{issue.assignedSubordinateName ?? issue.assignedTo}</strong>
+                {(issue.assignedSubordinateId ?? issue.assignedToId) && (
+                  <span className="font-mono text-blue-700 ml-1">
+                    ({issue.assignedSubordinateId ?? issue.assignedToId})
+                  </span>
+                )}
+              </span>
+              <span className="font-semibold text-blue-700">
+                {issue.assignedWard ?? issue.wardName ?? ""}
+              </span>
+            </div>
+          )}
 
           {/* Strict Owner-Only Citizen Delete Option */}
           {canDelete && (
@@ -430,8 +460,8 @@ export default function ResolvedProofModal({
             <p className="text-xs font-semibold text-slate-700 uppercase tracking-wide">{t.workSummary}</p>
             <div className="grid grid-cols-3 gap-3 text-center">
               <div>
-                <div className="flex items-center justify-center gap-1 text-slate-500 text-xs mb-0.5"><Users size={12} /> {t.workersLabel}</div>
-                <p className="text-sm font-bold text-slate-900">{issue.assignedWorkers ?? (issue.assignedTo ? 1 : t.pendingLabel)}</p>
+                <div className="flex items-center justify-center gap-1 text-slate-500 text-xs mb-0.5"><Users size={12} /> {t.wardSubordinatesTab}</div>
+                <p className="text-sm font-bold text-slate-900 truncate">{issue.assignedSubordinateName ?? issue.assignedTo ?? t.pendingLabel}</p>
               </div>
               <div>
                 <div className="flex items-center justify-center gap-1 text-slate-500 text-xs mb-0.5"><Calendar size={12} /> {t.approvedLabel}</div>

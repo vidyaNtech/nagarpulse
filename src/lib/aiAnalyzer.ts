@@ -520,3 +520,155 @@ export function analyzeCivicIssueWithAI(input: AiAnalysisInput): AiIssueAnalysis
     fundMisuseAudit: evaluateFundMisuse(estimatedTotalCostInr, input.claimedExpenseInr),
   };
 }
+
+export interface CitizenResolutionEstimate {
+  minHours: number;
+  maxHours: number;
+  minTimeLabel: string;
+  imageSeverityAssessment: string;
+  whyItTakesThatTime: string;
+  complexityScore: number;
+}
+
+/**
+ * Citizen-facing AI Image & Severity Time-to-Resolve Assessment (strictly separates public time/safety explanation
+ * from internal municipal budgets, workforce counts, materials BOM, and fund-misuse audits).
+ */
+export function computeCitizenResolutionEstimate(input: {
+  image?: string;
+  category: IssueCategory;
+  severity: IssueSeverity;
+  title?: string;
+  description?: string;
+  landmark?: string;
+  extraTimeHours?: number;
+  lang?: "en" | "kn" | "hi";
+}): CitizenResolutionEstimate {
+  const lang = input.lang ?? "en";
+  const text = `${input.title ?? ""} ${input.description ?? ""} ${input.landmark ?? ""}`.toLowerCase();
+  const hasPhoto = Boolean(input.image?.trim());
+  const multiScale = /\b(cluster|consecutive|multiple|stretch|50m|80m|100m|overflow|3 |4 |5 )\b/.test(text);
+
+  const baseWindowHours: Record<IssueCategory, [number, number]> = {
+    waste:       [4, 8],
+    streetlight: [6, 12],
+    traffic:     [6, 16],
+    drainage:    [18, 36],
+    pothole:     [24, 48],
+    flyover:     [48, 72],
+  };
+  const sevScale: Record<IssueSeverity, number> = {
+    low: 0.75,
+    medium: 1.0,
+    high: 1.25,
+    critical: 1.5,
+  };
+
+  const [rawMin, rawMax] = baseWindowHours[input.category];
+  const mult = sevScale[input.severity] * (multiScale ? 1.2 : 1.0);
+  const extraH = Math.max(0, input.extraTimeHours ?? 0);
+  const minHours = Math.max(3, Math.round((rawMin * mult) / 2) * 2 + extraH);
+  const maxHours = Math.max(minHours + 4, Math.round((rawMax * mult) / 2) * 2 + extraH);
+
+  const complexityScore = Math.min(
+    99,
+    Math.max(
+      28,
+      Math.round(
+        32 +
+          (input.severity === "critical" ? 32 : input.severity === "high" ? 22 : input.severity === "medium" ? 14 : 6) +
+          (multiScale ? 12 : 0) +
+          (input.category === "flyover" ? 16 : input.category === "drainage" ? 10 : 4),
+      ),
+    ),
+  );
+
+  const sevLabels: Record<"en" | "kn" | "hi", Record<IssueSeverity, string>> = {
+    en: { low: "Low", medium: "Moderate", high: "High", critical: "Critical" },
+    kn: { low: "ಕಡಿಮೆ", medium: "ಮಧ್ಯಮ", high: "ಹೆಚ್ಚು", critical: "ತೀವ್ರ" },
+    hi: { low: "कम", medium: "मध्यम", high: "उच्च", critical: "गंभीर" },
+  };
+
+  const minTimeLabel =
+    lang === "kn"
+      ? `ಕನಿಷ್ಠ ~${minHours}–${maxHours} ಗಂಟೆಗಳು`
+      : lang === "hi"
+      ? `न्यूनतम ~${minHours}–${maxHours} घंटे`
+      : `Minimum ~${minHours}–${maxHours} hours`;
+
+  const imgSignals: Record<"en" | "kn" | "hi", Record<IssueCategory, string>> = {
+    en: {
+      pothole: "Surface pavement cavity & edge cracking visible; road-cutting, compaction & bitumen curing needed.",
+      drainage: "Drain blockage / silt accumulation detected; jetting clearance, gas safety check & cover alignment needed.",
+      streetlight: "Luminaire/pole outage detected; electrical isolation, fault tracing & waterproof splice sealing required.",
+      waste: "Accumulated unsegregated waste hotspot identified; mechanical lifting, clearing & bio-sanitization required.",
+      traffic: "Carriageway obstruction / signal congestion observed; lane barricading, marking & flow calibration required.",
+      flyover: "Structural / parapet surface stress detected; engineering safety inspection, anchoring & curing required.",
+    },
+    kn: {
+      pothole: "ರಸ್ತೆ ಮೇಲ್ಮೈ ಹಾನಿ ಮತ್ತು ಅಂಚಿನ ಬಿರುಕು ಗಮನಿಸಲಾಗಿದೆ; ಕಾಂಪ್ಯಾಕ್ಷನ್ ಮತ್ತು ಬಿಟುಮೆನ್ ಕ್ಯೂರಿಂಗ್ ಅಗತ್ಯವಿದೆ.",
+      drainage: "ಒಳಚರಂಡಿ ತಡೆ ಮತ್ತು ಹೂಳು ಶೇಖರಣೆ ಕಂಡುಬಂದಿದೆ; ಜೆಟ್ಟಿಂಗ್ ಸ್ವಚ್ಛತೆ ಮತ್ತು ಸುರಕ್ಷತಾ ಪರಿಶೀಲನೆ ಅಗತ್ಯವಿದೆ.",
+      streetlight: "ಬೀದಿದೀಪ / ಕೇಬಲ್ ದೋಷ ಗುರುತಿಸಲಾಗಿದೆ; ವಿದ್ಯುತ್ ಪ್ರತ್ಯೇಕತೆ ಮತ್ತು ವಾಟರ್‌ಪ್ರೂಫ್ ಜೋಡಣೆ ಅಗತ್ಯವಿದೆ.",
+      waste: "ತ್ಯಾಜ್ಯ ಸಂಗ್ರಹಣೆ ಕಂಡುಬಂದಿದೆ; ಯಾಂತ್ರಿಕ ತೆರವು ಮತ್ತು ನೈರ್ಮಲ್ಯ ಚಿಕಿತ್ಸೆ ಅಗತ್ಯವಿದೆ.",
+      traffic: "ರಸ್ತೆ ಅಡಚಣೆ / ಸಂಚಾರ ದಟ್ಟಣೆ ಕಂಡುಬಂದಿದೆ; ಲೇನ್ ಗುರುತು ಮತ್ತು ಸಂಚಾರ ನಿಯಂತ್ರಣ ಅಗತ್ಯವಿದೆ.",
+      flyover: "ರಚನಾತ್ಮಕ ಮೇಲ್ಮೈ ಹಾನಿ ಕಂಡುಬಂದಿದೆ; ಎಂಜಿನಿಯರಿಂಗ್ ಸುರಕ್ಷತಾ ತಪಾಸಣೆ ಮತ್ತು ಕಾಂಕ್ರೀಟ್ ಕ್ಯೂರಿಂಗ್ ಅಗತ್ಯವಿದೆ.",
+    },
+    hi: {
+      pothole: "सड़क सतह में गड्ढा व किनारों की दरारें दिख रही हैं; खुदाई, कॉम्पैक्शन और डामर सेटिंग की जरूरत है।",
+      drainage: "नाली अवरोध व गाद जमाव देखा गया; हाई-प्रेशर सफाई, गैस-सुरक्षा जांच और ढक्कन मरम्मत आवश्यक है।",
+      streetlight: "स्ट्रीटलाइट / केबल फॉल्ट पाया गया; विद्युत सुरक्षा जांच, फॉल्ट ट्रेसिंग व वॉटरप्रूफ सीलिंग जरूरी है।",
+      waste: "कचरे का ढेर चिह्नित किया गया; वाहन से सफाई, सैनिटाइजेशन व स्वच्छता उपचार आवश्यक है।",
+      traffic: "यातायात अवरोध देखा गया; लेन बैरिकेडिंग, मार्किंग व सिग्नल समायोजन आवश्यक है।",
+      flyover: "संरचनात्मक सतह क्षति पाई गई; इंजीनियरिंग निरीक्षण, एंकरिंग व मजबूती सेटिंग समय आवश्यक है।",
+    },
+  };
+
+  const whyReasons: Record<"en" | "kn" | "hi", Record<IssueCategory, string>> = {
+    en: {
+      pothole: "Requires traffic diversion cones, saw-cutting loose asphalt, base aggregate compaction, hot-mix pouring, and curing time before heavy vehicles resume.",
+      drainage: "Mandates confined-space gas testing, pressurized sludge jetting, masonry setting, and safe waste haulage so flooding does not recur.",
+      streetlight: "Requires isolating live feeder lines, ladder/aerial fault diagnosis, replacing weather-sealed LED junctions, and testing after dusk.",
+      waste: "Involves deploying collection transport, bulk lifting, disinfectant spraying to prevent vector spread, and perimeter cleanup.",
+      traffic: "Needs peak-hour traffic marshalling, surface cleaning before thermoplastic lane paint/cones set, and signal synchronization checks.",
+      flyover: "Requires load-bearing inspection, lane closure safety buffers, high-strength structural grouting, and mandatory concrete curing hours.",
+    },
+    kn: {
+      pothole: "ಸಂಚಾರ ಸುರಕ್ಷತೆ, ಹಳೆಯ ಡಾಂಬರು ತೆಗೆಯುವುದು, ಜಲ್ಲಿ ಕಾಂಪ್ಯಾಕ್ಷನ್, ಹಾಟ್-ಮಿಕ್ಸ್ ಹಾಕುವುದು ಮತ್ತು ಗಟ್ಟಿಯಾಗಲು ಸಮಯ ಬೇಕಾಗುತ್ತದೆ.",
+      drainage: "ಸುರಕ್ಷತಾ ಅನಿಲ ಪರೀಕ್ಷೆ, ಪ್ರೆಶರ್ ಜೆಟ್ಟಿಂಗ್ ಮೂಲಕ ಹೂಳೆತ್ತುವುದು ಮತ್ತು ಕಾಂಕ್ರೀಟ್ ಸ್ಲ್ಯಾಬ್ ಅಳವಡಿಕೆ ಹಂತಗಳು ಅಗತ್ಯ.",
+      streetlight: "ವಿದ್ಯುತ್ ಲೈನ್ ಸುರಕ್ಷಿತ ಪ್ರತ್ಯೇಕತೆ, ತಂತಿ ದೋಷ ಪತ್ತೆ, LED ಜೋಡಣೆ ಮತ್ತು ರಾತ್ರಿ ಪರೀಕ್ಷೆಗೆ ಸಮಯ ಬೇಕಾಗುತ್ತದೆ.",
+      waste: "ಸಾಗಣೆ ವಾಹನ ವ್ಯವಸ್ಥೆ, ತ್ಯಾಜ್ಯ ತೆರವು ಮತ್ತು ರೋಗ ತಡೆಗಟ್ಟಲು ಸೋಂಕುನಿವಾರಕ ಸಿಂಪಡಣೆ ಹಂತಗಳು ಸೇರಿವೆ.",
+      traffic: "ಸಂಚಾರ ಮಾರ್ಗ ಬದಲಾವಣೆ, ರಸ್ತೆ ಗುರುತು ಪೇಂಟ್ ಒಣಗುವಿಕೆ ಮತ್ತು ಸಿಗ್ನಲ್ ಸಮನ್ವಯಕ್ಕೆ ಸಮಯ ಬೇಕಾಗುತ್ತದೆ.",
+      flyover: "ಭಾರ ಪರೀಕ್ಷೆ, ಲೇನ್ ಸುರಕ್ಷತೆ, ಸ್ಟ್ರಕ್ಚರಲ್ ಗ್ರೌಟಿಂಗ್ ಮತ್ತು ಕಾಂಕ್ರೀಟ್ ಗಟ್ಟಿಯಾಗುವ ಕ್ಯೂರಿಂಗ್ ಅವಧಿ ಕಡ್ಡಾಯವಾಗಿದೆ.",
+    },
+    hi: {
+      pothole: "ट्रैफिक डायवर्जन, ढीली परत काटने, बेस कॉम्पैक्शन, हॉट-मिक्स भरने और सड़क सेट होने का समय आवश्यक है।",
+      drainage: "सीमित स्थान गैस सुरक्षा जांच, प्रेशर जेटिंग से गाद निकालने और ढक्कन/स्लैब सेटिंग के चरण शामिल हैं।",
+      streetlight: "लाइव केबल आइसोलेशन, फॉल्ट जांच, वाटरप्रूफ LED फिटिंग और सप्लाई टेस्टिंग में समय लगता है।",
+      waste: "कचरा लिफ्टिंग वाहन की तैनाती, पूर्ण सफाई और संक्रमण रोकने हेतु सैनिटाइजेशन प्रक्रिया जरूरी है।",
+      traffic: "पीक-आवर ट्रैफिक नियंत्रण, थर्मोप्लास्टिक पेंट सूखने और सिग्नल जांच में यह समय लगता है।",
+      flyover: "भार सुरक्षा निरीक्षण, लेन सुरक्षा बैरिकेडिंग, संरचनात्मक ग्राउटिंग और कंक्रीट सेटिंग समय अनिवार्य है।",
+    },
+  };
+
+  const photoPrefix =
+    lang === "kn"
+      ? hasPhoto
+        ? `ಚಿತ್ರ ಮತ್ತು ${sevLabels.kn[input.severity]} ತೀವ್ರತೆ:`
+        : `${sevLabels.kn[input.severity]} ತೀವ್ರತೆ ಪರಿಶೀಲನೆ:`
+      : lang === "hi"
+      ? hasPhoto
+        ? `फोटो व ${sevLabels.hi[input.severity]} गंभीरता:`
+        : `${sevLabels.hi[input.severity]} गंभीरता मूल्यांकन:`
+      : hasPhoto
+      ? `Photo + ${sevLabels.en[input.severity]} Severity:`
+      : `${sevLabels.en[input.severity]} Severity Profile:`;
+
+  return {
+    minHours,
+    maxHours,
+    minTimeLabel,
+    imageSeverityAssessment: `${photoPrefix} ${imgSignals[lang][input.category]}`,
+    whyItTakesThatTime: whyReasons[lang][input.category],
+    complexityScore,
+  };
+}

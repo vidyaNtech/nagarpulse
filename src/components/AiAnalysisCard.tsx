@@ -18,6 +18,7 @@ import {
 interface Props {
   analysis: AiIssueAnalysis;
   compact?: boolean;
+  hideInternalAudit?: boolean;
   onRefresh?: () => void;
   title?: string;
   lang?: WorkOrderLang;
@@ -54,6 +55,7 @@ const FORMULA_CAPTION_I18N: Record<WorkOrderLang, string> = {
 export default function AiAnalysisCard({
   analysis,
   compact = false,
+  hideInternalAudit = false,
   onRefresh,
   title,
   lang: langProp,
@@ -230,7 +232,8 @@ export default function AiAnalysisCard({
         </a>
       </div>
 
-      {/* AI Fund Misuse Detection Audit */}
+      {/* AI Fund Misuse Detection Audit (internal to Authority / Subordinate, hidden from Citizen view) */}
+      {!hideInternalAudit && (
       <div className={`rounded-xl border px-3 py-2 flex items-start gap-2 ${auditStyle}`}>
         {audit.status === "flagged" ? (
           <ShieldAlert size={15} className="text-red-600 flex-shrink-0 mt-0.5" />
@@ -266,6 +269,7 @@ export default function AiAnalysisCard({
           )}
         </div>
       </div>
+      )}
     </div>
   );
 }

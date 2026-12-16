@@ -1,17 +1,17 @@
 "use client";
-import { useState, useRef } from "react";
+import { useState, useRef, useEffect } from "react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
-import { motion } from "framer-motion";
+import { AnimatePresence, motion } from "framer-motion";
 import {
   MapPin as MapPinIcon, Camera, Upload, Navigation, CheckCircle2,
   Loader2, Shield, Clock, AlertTriangle, Play, ArrowLeft,
-  FileText, ExternalLink, Lock, IndianRupee, Languages, FileDown, Smartphone,
+  FileText, ExternalLink, Lock, IndianRupee, Languages, FileDown, Smartphone, X, Star,
 } from "lucide-react";
 import { MapPin as MapPinType } from "@/lib/mockData";
 import { useIssues, FieldDispatchRecord, OfficerStamp } from "@/lib/issueStore";
 import { CATEGORY_CONFIG, STATUS_CONFIG, SEVERITY_CONFIG } from "@/lib/categoryConfig";
-import { checkGeoFence } from "@/lib/slaUtils";
+import { checkGeoFence, formatRemaining, getSlaInfo } from "@/lib/slaUtils";
 import { maskMobile, REAL_TEST_PHONES } from "@/lib/officialRoster";
 import { readImageFileAsDataUrl } from "@/lib/issueUtils";
 import { analyzeCivicIssueWithAI, evaluateFundMisuse } from "@/lib/aiAnalyzer";
@@ -27,6 +27,7 @@ import { buildWorkOrderPdfInputFromIssue, downloadWorkOrderPdf } from "@/lib/wor
 import AiAnalysisCard from "@/components/AiAnalysisCard";
 import GeoVerifyBadge from "@/components/GeoVerifyBadge";
 import SlaCountdown from "@/components/SlaCountdown";
+import DelayReportModal from "@/components/DelayReportModal";
 import { MapFilters } from "@/components/dashboard/MapFilterBar";
 
 const LeafletMap = dynamic(() => import("@/components/dashboard/LeafletMap"), {
@@ -50,8 +51,9 @@ interface Props {
 }
 
 export default function FieldExecutionCard({ issue, dispatchRecord }: Props) {
-  const { issues, acknowledgeIssue, submitProof } = useIssues();
+  const { issues, acknowledgeIssue, submitProof, reportDelay } = useIssues();
   const { lang: woLang, setLang: setWoLang, t, sevLabel } = useLanguage();
+  const [delayModalOpen, setDelayModalOpen] = useState(false);
 
   const [afterImg, setAfterImg] = useState(issue.afterImage ?? "");
   const [notes, setNotes] = useState(issue.fieldNotes ?? "");
@@ -60,6 +62,9 @@ export default function FieldExecutionCard({ issue, dispatchRecord }: Props) {
     issue.claimedExpenseInr ? String(issue.claimedExpenseInr) : "",
   );
   const [billNote, setBillNote] = useState(issue.expenseBillNote ?? "");
+  const [receipts, setReceipts] = useState<{ name: string; dataUrl: string }[]>(
+    issue.expenseReceipts ?? [],
+  );
   const [proofLat, setProofLat] = useState<number | undefined>(issue.proofLat);
   const [proofLng, setProofLng] = useState<number | undefined>(issue.proofLng);
   const [geoResult, setGeoResult] = useState<{ verified: boolean; distanceM: number } | null>(
@@ -74,6 +79,13 @@ export default function FieldExecutionCard({ issue, dispatchRecord }: Props) {
     issue.status === "proof_uploaded" || issue.status === "pending_approval" || issue.status === "resolved",
   );
   const fileRef = useRef<HTMLInputElement>(null);
+  const receiptRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    setCompleted(
+      issue.status === "proof_uploaded" || issue.status === "pending_approval" || issue.status === "resolved",
+    );
+  }, [issue.status]);
 
   const officerStamp: OfficerStamp = {
     name: dispatchRecord?.subordinateName ?? issue.assignedTo ?? "Ward Field Officer",
@@ -132,6 +144,24 @@ export default function FieldExecutionCard({ issue, dispatchRecord }: Props) {
     }
   };
 
+  const handleReceiptFiles = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files ?? []);
+    if (files.length === 0) return;
+    const loaded: { name: string; dataUrl: string }[] = [];
+    for (const file of files.slice(0, 4)) {
+      try {
+        const dataUrl = await readImageFileAsDataUrl(file, 960, 0.8);
+        if (dataUrl) loaded.push({ name: file.name, dataUrl });
+      } catch {
+        // ignore failed read
+      }
+    }
+    if (loaded.length > 0) {
+      setReceipts((prev) => [...prev, ...loaded].slice(0, 4));
+    }
+    e.target.value = "";
+  };
+
   const handleVerifyGeo = () => {
     setLocating(true);
     const applyCoords = (lat: number, lng: number) => {
@@ -176,6 +206,7 @@ export default function FieldExecutionCard({ issue, dispatchRecord }: Props) {
       proofLng,
       parsedExpense && Number.isFinite(parsedExpense) && parsedExpense > 0 ? parsedExpense : undefined,
       billNote.trim() || undefined,
+      receipts,
     );
     setSubmitting(false);
     setCompleted(true);
@@ -184,17 +215,17 @@ export default function FieldExecutionCard({ issue, dispatchRecord }: Props) {
   const canSubmit = !!afterImg && notes.trim().length > 0;
 
   return (
-    <div className="min-h-screen bg-slate-100 py-4 px-3 sm:px-6">
-      <div className="max-w-lg mx-auto space-y-4">
+    <div className="min-h-screen bg-slate-100 py-4 px-3 sm:px-6 overflow-x-hidden max-w-full">
+      <div className="max-w-lg mx-auto w-full space-y-4">
         {/* Top bar */}
         <div className="flex items-center justify-between gap-2 flex-wrap">
           <Link
             href="/"
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 shadow-sm transition-colors"
+            className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[44px] sm:min-h-0 rounded-xl bg-white border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 shadow-sm transition-colors"
           >
             <ArrowLeft size={13} /> {t.backToPortal}
           </Link>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
             <button
               type="button"
               disabled={downloadingPdf}
@@ -212,7 +243,7 @@ export default function FieldExecutionCard({ issue, dispatchRecord }: Props) {
                   setDownloadingPdf(false);
                 }
               }}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white text-xs font-bold shadow-sm transition-colors"
+              className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[44px] sm:min-h-0 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white text-xs font-bold shadow-sm transition-colors"
             >
               <FileDown size={13} /> 📄 {t.downloadWorkOrderPdf}
             </button>
@@ -313,6 +344,44 @@ export default function FieldExecutionCard({ issue, dispatchRecord }: Props) {
               <h1 className="text-base font-extrabold text-slate-900 leading-snug">{localizedProblem}</h1>
               <p className="text-xs text-slate-600 leading-relaxed">{issue.description}</p>
               <SlaCountdown issue={issue} compact />
+              {(() => {
+                const sla = getSlaInfo(issue);
+                if (!sla?.isLowTime || issue.status === "resolved") return null;
+                return (
+                  <div className="bg-red-50 border border-red-300 rounded-xl px-3 py-2 flex items-center justify-between gap-2 text-xs text-red-900">
+                    <span className="font-bold flex items-center gap-1.5">
+                      <AlertTriangle size={13} className="text-red-600 flex-shrink-0" />
+                      Low Remaining Time ({sla.pctRemaining}% left · {formatRemaining(sla.remainingMs)})
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setDelayModalOpen(true)}
+                      className="px-2.5 py-1 rounded-lg bg-red-600 text-white text-[11px] font-bold hover:bg-red-700 flex-shrink-0"
+                    >
+                      Report Delay
+                    </button>
+                  </div>
+                );
+              })()}
+              {issue.delayReason && issue.extraTimeLabel && (
+                <div className="bg-amber-50 border border-amber-200 rounded-xl px-3 py-2 text-xs text-amber-900">
+                  <strong>⏱ Extension Logged ({issue.extraTimeLabel}):</strong> {issue.delayReason}
+                </div>
+              )}
+              {issue.status !== "resolved" && !completed && (
+                <button
+                  type="button"
+                  onClick={() => setDelayModalOpen(true)}
+                  className="w-full flex items-center justify-center gap-1.5 py-2 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs font-bold hover:bg-amber-100 transition-colors"
+                >
+                  <Clock size={13} />{" "}
+                  {woLang === "kn"
+                    ? "ವಿಳಂಬ ವರದಿ / ಹೆಚ್ಚುವರಿ ಸಮಯ ವಿನಂತಿಸಿ"
+                    : woLang === "hi"
+                    ? "देरी रिपोर्ट करें / अतिरिक्त समय मांगें"
+                    : "Report Delay / Request Extra Time"}
+                </button>
+              )}
             </div>
 
             {/* Authority Instructions */}
@@ -394,42 +463,65 @@ export default function FieldExecutionCard({ issue, dispatchRecord }: Props) {
             </div>
 
             {completed ? (
-              <div className="bg-emerald-50 border-2 border-emerald-300 rounded-2xl p-5 text-center space-y-3">
-                <div className="w-12 h-12 rounded-full bg-emerald-100 flex items-center justify-center mx-auto">
-                  <CheckCircle2 size={26} className="text-emerald-600" />
+              <div className="space-y-3">
+                <div className="bg-emerald-50 border-2 border-emerald-300 rounded-2xl p-5 text-center space-y-3">
+                  <div className="w-12 h-12 rounded-full bg-emerald-100 flex items-center justify-center mx-auto">
+                    <CheckCircle2 size={26} className="text-emerald-600" />
+                  </div>
+                  <div>
+                    <p className="text-base font-extrabold text-emerald-950">
+                      {copy.stage1DoneTitle}
+                    </p>
+                    <p className="text-xs text-emerald-700 mt-1 leading-relaxed">
+                      {copy.stage1DoneBody}
+                    </p>
+                  </div>
+                  <div className="flex flex-col sm:flex-row gap-2 pt-1">
+                    <Link
+                      href="/dashboard"
+                      className="flex-1 py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition-colors text-center"
+                    >
+                      {t.openDashboardView}
+                    </Link>
+                    <Link
+                      href="/"
+                      className="flex-1 py-2.5 px-4 rounded-xl bg-white border border-emerald-300 text-emerald-800 text-xs font-bold hover:bg-emerald-100 transition-colors text-center"
+                    >
+                      {t.backToLogin}
+                    </Link>
+                  </div>
                 </div>
-                <div>
-                  <p className="text-base font-extrabold text-emerald-950">
-                    {copy.stage1DoneTitle}
-                  </p>
-                  <p className="text-xs text-emerald-700 mt-1 leading-relaxed">
-                    {copy.stage1DoneBody}
-                  </p>
-                </div>
-                <div className="flex flex-col sm:flex-row gap-2 pt-1">
-                  <Link
-                    href="/dashboard"
-                    className="flex-1 py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition-colors text-center"
-                  >
-                    {t.openDashboardView}
-                  </Link>
-                  <Link
-                    href="/"
-                    className="flex-1 py-2.5 px-4 rounded-xl bg-white border border-emerald-300 text-emerald-800 text-xs font-bold hover:bg-emerald-100 transition-colors text-center"
-                  >
-                    {t.backToLogin}
-                  </Link>
-                </div>
+
+                {(typeof issue.citizenRating === "number" || issue.citizenFeedback) && (
+                  <div className="bg-amber-50 border-2 border-amber-300 rounded-2xl p-4 space-y-1.5">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-amber-950">
+                        <Star size={14} className="fill-amber-400 text-amber-500" />
+                        Citizen Review: {issue.citizenRating ?? 5}/5 ★
+                      </span>
+                      {issue.ratedAt && (
+                        <span className="text-[10px] font-mono text-amber-800">
+                          {new Date(issue.ratedAt).toLocaleString("en-IN", { dateStyle: "short", timeStyle: "short" })}
+                        </span>
+                      )}
+                    </div>
+                    {issue.citizenFeedback && (
+                      <p className="text-xs text-amber-900 italic leading-relaxed">
+                        &quot;{issue.citizenFeedback}&quot; — {issue.reportedBy}
+                      </p>
+                    )}
+                  </div>
+                )}
               </div>
             ) : (
               <form onSubmit={handleSubmit} className="space-y-4 pt-1 border-t border-slate-100">
-                {/* Optional Start Work button if still assigned */}
-                {issue.status === "assigned" && (
+                {/* Start Work / Live In Progress Sync Banner */}
+                {issue.status === "assigned" ? (
                   <button
                     type="button"
                     onClick={handleAck}
                     disabled={acking}
-                    className="w-full flex items-center justify-center gap-2 py-2.5 rounded-xl bg-blue-50 border border-blue-200 text-blue-700 text-xs font-bold hover:bg-blue-100 transition-colors disabled:opacity-60"
+                    className="w-full flex items-center justify-center gap-2 py-2.5 min-h-[44px] rounded-xl bg-blue-50 border border-blue-200 text-blue-700 text-xs font-bold hover:bg-blue-100 transition-colors disabled:opacity-60"
                   >
                     {acking ? (
                       <>
@@ -441,7 +533,18 @@ export default function FieldExecutionCard({ issue, dispatchRecord }: Props) {
                       </>
                     )}
                   </button>
-                )}
+                ) : issue.status === "work_in_progress" ? (
+                  <div className="w-full flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-blue-50 border border-blue-200 text-xs text-blue-800">
+                    <span className="font-bold flex items-center gap-1.5">
+                      <CheckCircle2 size={14} className="text-blue-600" /> {localizedStatus}
+                    </span>
+                    {issue.workStartedAt && (
+                      <span className="font-mono text-[11px] text-blue-600">
+                        {new Date(issue.workStartedAt).toLocaleTimeString("en-IN", { timeStyle: "short" })}
+                      </span>
+                    )}
+                  </div>
+                ) : null}
 
                 {/* After Completion Photo */}
                 <div className="space-y-2">
@@ -464,18 +567,18 @@ export default function FieldExecutionCard({ issue, dispatchRecord }: Props) {
                     </div>
                   ) : (
                     <div className="border-2 border-dashed border-slate-300 rounded-2xl p-4 bg-slate-50 space-y-3">
-                      <div className="flex items-center justify-center gap-2">
+                      <div className="flex flex-wrap items-center justify-center gap-2">
                         <button
                           type="button"
                           onClick={() => setAfterImg(DEMO_AFTERS[0])}
-                          className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 transition-colors"
+                          className="flex items-center justify-center gap-1.5 px-3.5 py-2.5 min-h-[44px] rounded-xl bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 transition-colors"
                         >
                           <Camera size={14} /> {t.quickCameraDemo}
                         </button>
                         <button
                           type="button"
                           onClick={() => fileRef.current?.click()}
-                          className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white border border-slate-200 text-slate-700 text-xs font-bold hover:bg-slate-100 transition-colors"
+                          className="flex items-center justify-center gap-1.5 px-3.5 py-2.5 min-h-[44px] rounded-xl bg-white border border-slate-200 text-slate-700 text-xs font-bold hover:bg-slate-100 transition-colors"
                         >
                           <Upload size={14} /> {t.uploadPhoto}
                         </button>
@@ -523,7 +626,7 @@ export default function FieldExecutionCard({ issue, dispatchRecord }: Props) {
                       type="button"
                       onClick={handleVerifyGeo}
                       disabled={locating}
-                      className="w-full flex items-center justify-center gap-2 py-2.5 rounded-xl bg-blue-50 border border-blue-200 text-blue-700 text-xs font-bold hover:bg-blue-100 disabled:opacity-60 transition-colors"
+                      className="w-full flex items-center justify-center gap-2 py-2.5 min-h-[44px] rounded-xl bg-blue-50 border border-blue-200 text-blue-700 text-xs font-bold hover:bg-blue-100 disabled:opacity-60 transition-colors"
                     >
                       {locating ? (
                         <>
@@ -552,7 +655,7 @@ export default function FieldExecutionCard({ issue, dispatchRecord }: Props) {
                   />
                 </div>
 
-                {/* Optional Expense Claim / Vendor Bill (triggers live AI Fund Misuse Audit) */}
+                {/* Optional Expense Claim / Vendor Bill + Receipts (triggers live AI Fund Misuse Audit) */}
                 <div className="bg-slate-50 border border-slate-200 rounded-2xl p-3.5 space-y-2.5">
                   <label className="block text-xs font-bold text-slate-600 uppercase tracking-wide flex items-center gap-1.5">
                     <IndianRupee size={12} className="text-indigo-600" /> {t.optionalExpenseBill}
@@ -574,12 +677,59 @@ export default function FieldExecutionCard({ issue, dispatchRecord }: Props) {
                       className="px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
                     />
                   </div>
+                  <div className="flex items-center justify-between gap-2 pt-1 flex-wrap">
+                    <button
+                      type="button"
+                      onClick={() => receiptRef.current?.click()}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-indigo-200 text-indigo-700 text-xs font-bold hover:bg-indigo-50 transition-colors"
+                    >
+                      <Upload size={12} />{" "}
+                      {woLang === "kn"
+                        ? "ರಶೀದಿ / ಬಿಲ್ ಫೋಟೋ ಸೇರಿಸಿ"
+                        : woLang === "hi"
+                        ? "रसीद / बिल फोटो अपलोड करें"
+                        : "Upload Receipts / Expense Bills"}
+                    </button>
+                    {receipts.length > 0 && (
+                      <span className="text-[11px] font-semibold text-slate-500">
+                        {receipts.length} attached
+                      </span>
+                    )}
+                    <input
+                      ref={receiptRef}
+                      type="file"
+                      accept="image/*"
+                      multiple
+                      className="hidden"
+                      onChange={handleReceiptFiles}
+                    />
+                  </div>
+                  {receipts.length > 0 && (
+                    <div className="flex flex-wrap gap-2 pt-1">
+                      {receipts.map((rec, idx) => (
+                        <div
+                          key={`${rec.name}_${idx}`}
+                          className="relative w-16 h-16 rounded-xl overflow-hidden border border-slate-300 bg-white"
+                        >
+                          <img src={rec.dataUrl} alt={rec.name} className="w-full h-full object-cover" />
+                          <button
+                            type="button"
+                            onClick={() => setReceipts((prev) => prev.filter((_, i) => i !== idx))}
+                            className="absolute top-0.5 right-0.5 w-4 h-4 rounded-full bg-black/70 text-white flex items-center justify-center"
+                            aria-label="Remove receipt"
+                          >
+                            <X size={10} />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
 
                 <button
                   type="submit"
                   disabled={submitting || !canSubmit}
-                  className="w-full flex items-center justify-center gap-2 py-3.5 rounded-2xl bg-gradient-to-r from-emerald-600 to-emerald-500 text-white font-extrabold text-sm shadow-lg shadow-emerald-200 hover:from-emerald-700 hover:to-emerald-600 disabled:opacity-45 disabled:cursor-not-allowed transition-all"
+                  className="w-full flex items-center justify-center gap-2 py-3.5 min-h-[44px] rounded-2xl bg-gradient-to-r from-emerald-600 to-emerald-500 text-white font-extrabold text-sm shadow-lg shadow-emerald-200 hover:from-emerald-700 hover:to-emerald-600 disabled:opacity-45 disabled:cursor-not-allowed transition-all"
                 >
                   {submitting ? (
                     <>
@@ -596,6 +746,26 @@ export default function FieldExecutionCard({ issue, dispatchRecord }: Props) {
           </div>
         </motion.div>
       </div>
+
+      <AnimatePresence>
+        {delayModalOpen && (
+          <DelayReportModal
+            ticketId={issue.ticketId}
+            issueTitle={issue.title}
+            onClose={() => setDelayModalOpen(false)}
+            onSubmit={(reason, extraHours, extraTimeLabel) => {
+              reportDelay(
+                issue.id,
+                reason,
+                extraHours,
+                extraTimeLabel,
+                officerStamp,
+                "subordinate",
+              );
+            }}
+          />
+        )}
+      </AnimatePresence>
     </div>
   );
 }

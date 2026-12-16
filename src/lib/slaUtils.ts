@@ -30,6 +30,8 @@ export interface SlaInfo {
   deadlineMs: number;       // absolute epoch ms
   remainingMs: number;      // positive = time left, negative = overdue
   pctElapsed: number;       // 0-100
+  pctRemaining: number;     // 0-100
+  isLowTime: boolean;       // <= 25% time remaining or overdue
   label: string;            // human-readable badge text
   color: string;            // tailwind text color class
   bg: string;               // tailwind bg color class
@@ -47,20 +49,24 @@ export function getSlaInfo(issue: MapPin, simOffset = 0): SlaInfo | null {
 
   const startAt = issue.assignedAt ?? issue.reportedAt;
   const startMs = new Date(startAt).getTime();
-  const slaMs   = getSlaMs(issue.category, issue.priority ?? "normal");
-  const deadlineMs = startMs + slaMs;
+  const baseSlaMs = getSlaMs(issue.category, issue.priority ?? "normal");
+  const extraMs   = (issue.extraTimeHours ?? 0) * 3_600_000;
+  const totalWindowMs = Math.max(3_600_000, baseSlaMs + extraMs);
+  const deadlineMs = startMs + totalWindowMs;
   const nowMs = Date.now() + simOffset;
   const remainingMs = deadlineMs - nowMs;
-  const pctElapsed  = Math.min(100, Math.round(((nowMs - startMs) / slaMs) * 100));
+  const pctElapsed  = Math.min(100, Math.max(0, Math.round(((nowMs - startMs) / totalWindowMs) * 100)));
+  const pctRemaining = Math.max(0, Math.min(100, 100 - pctElapsed));
+  const isLowTime = remainingMs <= totalWindowMs * 0.25;
 
   let status: SlaStatus;
   if   (remainingMs <= 0)                      status = "breached";
-  else if (remainingMs < slaMs * 0.2)          status = "at_risk";
-  else                                          status = "on_track";
+  else if (isLowTime)                          status = "at_risk";
+  else                                         status = "on_track";
 
   const cfg = SLA_STYLE[status];
 
-  return { status, deadlineMs, remainingMs, pctElapsed, ...cfg };
+  return { status, deadlineMs, remainingMs, pctElapsed, pctRemaining, isLowTime, ...cfg };
 }
 
 const SLA_STYLE: Record<SlaStatus, { label: string; color: string; bg: string; ring: string }> = {

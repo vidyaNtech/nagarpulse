@@ -1,35 +1,67 @@
 import { NextRequest, NextResponse } from "next/server";
-import { sendServerSms } from "@/lib/serverSms";
+import { normalizeIndianPhone, sendServerSms } from "@/lib/serverSms";
 
 export async function POST(req: NextRequest) {
   try {
-    const body = (await req.json()) as { to?: unknown; message?: unknown };
-    const to = typeof body?.to === "string" ? body.to : "";
-    const message = typeof body?.message === "string" ? body.message.trim() : "";
+    const body = (await req.json()) as {
+      to?: unknown;
+      phone?: unknown;
+      message?: unknown;
+      otp?: unknown;
+    };
+    const rawTo =
+      typeof body?.to === "string"
+        ? body.to
+        : typeof body?.phone === "string"
+        ? body.phone
+        : "";
+    const rawMessage = typeof body?.message === "string" ? body.message.trim() : "";
+    const rawOtp =
+      typeof body?.otp === "string" || typeof body?.otp === "number"
+        ? String(body.otp).trim()
+        : "";
 
-    if (!to || !message) {
+    const message =
+      rawMessage ||
+      (rawOtp ? `Your NagarPulse verification OTP is ${rawOtp}. Valid for 5 minutes.` : "");
+
+    if (!rawTo || !message) {
       return NextResponse.json(
-        { ok: false, error: "Both 'to' and 'message' are required." },
+        { ok: false, success: false, error: "Phone number and message (or OTP) are required." },
         { status: 400 },
       );
     }
 
-    const result = await sendServerSms(to, message);
+    if (!normalizeIndianPhone(rawTo)) {
+      return NextResponse.json(
+        { ok: false, success: false, error: "Invalid phone number. Expected a 10-digit Indian mobile number." },
+        { status: 400 },
+      );
+    }
+
+    const result = await sendServerSms(rawTo, message);
     if (!result.ok) {
       return NextResponse.json(
-        { ok: false, error: result.error ?? "Failed to send SMS." },
-        { status: 400 },
+        {
+          ok: false,
+          success: false,
+          error: result.error ?? "Both TextBee and Fast2SMS gateways failed to deliver SMS.",
+        },
+        { status: 502 },
       );
     }
 
     return NextResponse.json({
       ok: true,
-      simulated: result.simulated,
+      success: true,
+      provider: result.provider,
+      fallbackUsed: Boolean(result.fallbackUsed),
+      simulated: false,
       to: result.to,
     });
   } catch {
     return NextResponse.json(
-      { ok: false, error: "Malformed request payload." },
+      { ok: false, success: false, error: "Malformed request payload." },
       { status: 400 },
     );
   }

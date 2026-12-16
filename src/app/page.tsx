@@ -5,12 +5,13 @@ import AuthLayout from "@/components/AuthLayout";
 import { useSession } from "@/lib/session";
 
 export default function Home() {
-  const { user } = useSession();
+  const { user, isHydrated } = useSession();
   const router = useRouter();
 
   useEffect(() => {
+    if (!isHydrated) return;
     if (user) router.replace("/dashboard");
-  }, [user, router]);
+  }, [isHydrated, user, router]);
 
   return <AuthLayout />;
 }

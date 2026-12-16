@@ -11,6 +11,7 @@ import React, {
   createContext, useContext, useState, useCallback, useEffect, useRef, ReactNode,
 } from "react";
 import { IssueStatus } from "./mockData";
+import { normalizePhone10 } from "./civicScore";
 
 const STORAGE_NOTIFS_KEY = "nagarpulse_notifications_v1";
 
@@ -21,6 +22,11 @@ export interface CivicNotification {
   title: string;
   statusFrom: IssueStatus | null;
   statusTo: IssueStatus;
+  kind?: "status" | "impact" | "delay";
+  pointsDelta?: number;
+  extraTimeLabel?: string;
+  officialName?: string;
+  officialRole?: "authority" | "subordinate";
   message: string;
   at: string;          // ISO timestamp
   read: boolean;
@@ -115,8 +121,16 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
     setNotifs((prev) => prev.map((n) => n.id === id ? { ...n, read: true } : n));
   }, []);
 
+  const matchesTarget = (notifMobile: string, queryMobile: string) => {
+    if (!queryMobile) return false;
+    if (notifMobile === queryMobile) return true;
+    const a = normalizePhone10(notifMobile);
+    const b = normalizePhone10(queryMobile);
+    return a.length === 10 && a === b;
+  };
+
   const markAllRead = useCallback((mobile: string) => {
-    setNotifs((prev) => prev.map((n) => n.citizenMobile === mobile ? { ...n, read: true } : n));
+    setNotifs((prev) => prev.map((n) => (matchesTarget(n.citizenMobile, mobile) ? { ...n, read: true } : n)));
   }, []);
 
   const removeNotificationsForIssue = useCallback((issueId: string) => {
@@ -124,11 +138,11 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const unreadCount = useCallback((mobile: string) =>
-    notifs.filter((n) => n.citizenMobile === mobile && !n.read).length,
+    notifs.filter((n) => matchesTarget(n.citizenMobile, mobile) && !n.read).length,
   [notifs]);
 
   const forCitizen = useCallback((mobile: string) =>
-    notifs.filter((n) => n.citizenMobile === mobile),
+    notifs.filter((n) => matchesTarget(n.citizenMobile, mobile)),
   [notifs]);
 
   return (

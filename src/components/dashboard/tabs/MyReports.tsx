@@ -8,7 +8,8 @@ import { MapFilters, isFilterDirty, clearIssueFiltersKeepingCity } from "@/lib/i
 import { speakStatus } from "@/lib/voiceUtils";
 import { useLanguage } from "@/lib/languageStore";
 import { useSession } from "@/lib/session";
-import { isIssueOwnedByUser } from "@/lib/civicScore";
+import { isIssueOwnedByUser, normalizeOwnerKey } from "@/lib/civicScore";
+import { computeCitizenResolutionEstimate } from "@/lib/aiAnalyzer";
 
 interface Props {
   issues: MapPinType[];
@@ -95,8 +96,9 @@ export default function MyReports({
 }: Props) {
   const { user } = useSession();
   const { lang, t, catLabel, statusLabel, sevLabel } = useLanguage();
-  const currentUserPhone = user?.mobile;
-  const currentUserId = user?.mobile ? `cit_${user.mobile}` : undefined;
+  const ownerKey = normalizeOwnerKey(user?.mobile);
+  const currentUserPhone = ownerKey || undefined;
+  const currentUserId = ownerKey ? `cit_${ownerKey}` : undefined;
   const [expanded, setExpanded] = useState<string | null>(selectedIssueId ?? issues[0]?.id ?? null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
@@ -218,17 +220,42 @@ export default function MyReports({
 
                 <WorkflowStepper status={issue.status} />
 
-                {issue.aiAnalysis && (
-                  <div className="mt-2.5 flex items-center justify-between gap-2 bg-indigo-50 border border-indigo-200 rounded-lg px-2.5 py-1.5 text-[11px] text-indigo-900">
-                    <span className="flex items-center gap-1 font-semibold">
-                      <Sparkles size={11} className="text-indigo-600" />
-                      AI: ₹{issue.aiAnalysis.estimatedTotalCostInr.toLocaleString("en-IN")} · {issue.aiAnalysis.workforce.totalWorkers} {t.aiWorkersUnit}
+                {(issue.assignedSubordinateName || issue.assignedTo) && (
+                  <div className="mt-2.5 flex items-center justify-between gap-2 bg-blue-50 border border-blue-200 rounded-lg px-2.5 py-1.5 text-[11px] text-blue-900 flex-wrap">
+                    <span>
+                      👷 <strong>{issue.assignedSubordinateName ?? issue.assignedTo}</strong>
+                      {(issue.assignedSubordinateId ?? issue.assignedToId) && (
+                        <span className="font-mono text-blue-700 ml-1">
+                          ({issue.assignedSubordinateId ?? issue.assignedToId})
+                        </span>
+                      )}
                     </span>
-                    <span className="font-mono text-[10px] text-indigo-600">
-                      #{issue.aiAnalysis.locationBreakdown.wardNumber}
+                    <span className="font-semibold text-blue-700 truncate">
+                      {issue.assignedWard ?? issue.wardName ?? ""}
                     </span>
                   </div>
                 )}
+
+                <div className="mt-2.5 flex items-center justify-between gap-2 bg-emerald-50 border border-emerald-200 rounded-lg px-2.5 py-1.5 text-[11px] text-emerald-900 flex-wrap">
+                  <span className="flex items-center gap-1 font-semibold">
+                    <Sparkles size={11} className="text-emerald-600" />
+                    {computeCitizenResolutionEstimate({
+                      image: issue.beforeImage,
+                      category: issue.category,
+                      severity: issue.severity,
+                      title: issue.title,
+                      description: issue.description,
+                      landmark: issue.landmark,
+                      extraTimeHours: issue.extraTimeHours,
+                      lang,
+                    }).minTimeLabel}
+                  </span>
+                  {issue.extraTimeLabel && (
+                    <span className="font-bold text-[10px] text-amber-800 bg-amber-100 px-2 py-0.5 rounded-full">
+                      ⏱ {issue.extraTimeLabel}
+                    </span>
+                  )}
+                </div>
 
                 {isReopenedCtx && (
                   <p className="mt-2 text-xs font-bold text-orange-700 bg-orange-50 border border-orange-200 rounded-lg px-2.5 py-1.5">

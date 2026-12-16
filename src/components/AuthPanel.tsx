@@ -44,8 +44,8 @@ export default function AuthPanel({ role, onRoleChange, lang, onLangChange }: Pr
       </div>
 
       {/* Auth card */}
-      <div className="flex-1 flex flex-col items-center justify-center px-4 py-6 overflow-y-auto">
-        <div className="glass-card w-full max-w-md rounded-2xl p-6 sm:p-8">
+      <div className="flex-1 flex flex-col items-center justify-center px-3 sm:px-4 py-5 sm:py-6 overflow-y-auto overflow-x-hidden max-w-full">
+        <div className="glass-card w-full max-w-md rounded-2xl p-4 sm:p-8 overflow-hidden box-border">
           {/* 2-Portal Role Switcher (Citizen & Authority) */}
           <div className="mb-6">
             <RoleSwitcher role={activeRole} onChange={onRoleChange} lang={lang} />

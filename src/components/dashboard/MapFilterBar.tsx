@@ -97,7 +97,7 @@ export default function MapFilterBar({
   };
 
   return (
-    <div className="flex flex-col gap-1.5 items-center">
+    <div className="flex flex-col gap-1.5 items-center w-full max-w-full overflow-hidden">
       {/* Active ward filter pill — quick to see, quick to clear */}
       {filters.ward && (
         <div className="flex items-center gap-1.5 self-center px-3 py-1 rounded-full bg-indigo-600 text-white text-xs font-bold shadow-sm">
@@ -250,7 +250,7 @@ export default function MapFilterBar({
 
       {/* Row 3: search box (animated) */}
       {searchOpen && (
-        <div className="relative w-72">
+        <div className="relative w-full max-w-xs sm:w-72">
           <Search size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
           <input
             ref={searchRef}

@@ -26,18 +26,32 @@ export interface CitizenImpactSummary {
   breakdown: ScoreBreakdownItem[];
 }
 
+/** Normalizes any phone input to its canonical 10-digit Indian mobile string (or empty string). */
+export function normalizePhone10(phone?: string | null): string {
+  const digits = (phone ?? "").replace(/\D/g, "");
+  if (!digits) return "";
+  return digits.length >= 10 ? digits.slice(-10) : digits;
+}
+
+/** Single canonical ownership identifier used across report submission, My Reports, Mine filter, and owner-only actions. */
+export function normalizeOwnerKey(phone?: string | null, id?: string | null): string {
+  const phone10 = normalizePhone10(phone);
+  if (phone10.length === 10) return phone10;
+  const cleanId = (id ?? "").trim().toLowerCase().replace(/^cit_/, "");
+  const idDigits = cleanId.replace(/\D/g, "");
+  if (idDigits.length === 10) return idDigits;
+  return cleanId;
+}
+
 export function isIssueOwnedByUser(
   issue: Pick<MapPin, "reporterPhone" | "reportedByMobile" | "reporterId" | "isMine">,
   userPhone?: string,
   userId?: string,
 ): boolean {
-  const cleanUserPhone = (userPhone ?? "").replace(/\D/g, "").slice(-10);
-  const issuePhone = (issue.reporterPhone ?? issue.reportedByMobile ?? "").replace(/\D/g, "").slice(-10);
-
-  if (!cleanUserPhone && !userId) return false;
-  if (cleanUserPhone && issuePhone && issuePhone === cleanUserPhone) return true;
-  if (userId && issue.reporterId && issue.reporterId === userId) return true;
-  return false;
+  const userKey = normalizeOwnerKey(userPhone, userId);
+  const issueKey = normalizeOwnerKey(issue.reporterPhone ?? issue.reportedByMobile, issue.reporterId);
+  if (!userKey || !issueKey) return false;
+  return userKey === issueKey;
 }
 
 export function getCivicTierInfo(score: number): CivicTierInfo {

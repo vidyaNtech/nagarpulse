@@ -79,19 +79,17 @@ export async function POST(req: NextRequest) {
       }
 
       const otp = String(crypto.randomInt(100000, 1000000));
-      const label =
-        body.purpose === "authority_login"
-          ? "Authority Login"
-          : body.purpose === "citizen_register"
-          ? "Citizen Registration"
-          : "Citizen Sign-In";
-      const message = `NagarPulse ${label} OTP: ${otp}. Valid for 5 minutes. Do not share this code.`;
+      const message = `Your NagarPulse verification OTP is ${otp}. Valid for 5 minutes.`;
 
       const smsRes = await sendServerSms(phone, message);
       if (!smsRes.ok) {
         return NextResponse.json(
-          { ok: false, error: smsRes.error ?? "Failed to dispatch OTP." },
-          { status: 400 },
+          {
+            ok: false,
+            success: false,
+            error: smsRes.error ?? "Failed to dispatch OTP via TextBee or Fast2SMS.",
+          },
+          { status: 502 },
         );
       }
 
@@ -103,10 +101,11 @@ export async function POST(req: NextRequest) {
 
       return NextResponse.json({
         ok: true,
+        success: true,
+        provider: smsRes.provider,
+        fallbackUsed: Boolean(smsRes.fallbackUsed),
         simulated: smsRes.simulated,
         challengeToken,
-        // Only expose demoOtp when running in simulated/offline mode
-        ...(smsRes.simulated ? { demoOtp: otp } : {}),
       });
     }
 

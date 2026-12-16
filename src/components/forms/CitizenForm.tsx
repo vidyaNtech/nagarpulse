@@ -5,18 +5,17 @@ import { motion, AnimatePresence } from "framer-motion";
 import {
   Phone, User, ArrowRight, Loader2, LogIn, UserPlus,
   ChevronRight, AlertTriangle, CheckCircle2, Zap, MapPin,
-  RefreshCw, Eye, EyeOff,
+  RefreshCw, Eye, EyeOff, KeyRound, ArrowLeft,
 } from "lucide-react";
 import WardDetector from "@/components/WardDetector";
 import PasswordField from "@/components/PasswordField";
-import SmsToast from "@/components/SmsToast";
 import { Language } from "@/lib/types";
 import { translations } from "@/lib/i18n";
 import { useSession } from "@/lib/session";
 import { maskMobile } from "@/lib/officialRoster";
-import { requestOtpViaApi, verifyOtpViaApi } from "@/lib/smsClient";
+import { requestOtpViaApi, SmsProvider, verifyOtpViaApi } from "@/lib/smsClient";
 import {
-  authenticate, register, findByMobile, DEMO_CITIZEN, CitizenAccount,
+  authenticate, register, findByMobile, resetPassword, DEMO_CITIZEN, CitizenAccount,
 } from "@/lib/citizenRegistry";
 
 interface Props { lang: Language }
@@ -82,25 +81,42 @@ function SixBoxOtp({
     if (d && i < 5) refs.current[i + 1]?.focus();
     if (d && i === 5) void check(n);
   };
+  const onPaste = (e: React.ClipboardEvent<HTMLInputElement>) => {
+    if (verified || checking) return;
+    const pasted = e.clipboardData.getData("text").replace(/\D/g, "").slice(0, 6);
+    if (!pasted) return;
+    e.preventDefault();
+    const n = ["", "", "", "", "", ""];
+    for (let idx = 0; idx < pasted.length; idx++) n[idx] = pasted[idx];
+    setDigits(n);
+    setWrong(false);
+    setErrMsg("");
+    if (pasted.length === 6) {
+      refs.current[5]?.focus();
+      void check(n);
+    } else {
+      refs.current[Math.min(pasted.length, 5)]?.focus();
+    }
+  };
   const onKey = (i: number, e: KeyboardEvent<HTMLInputElement>) => {
     if (e.key === "Backspace" && !digits[i] && i > 0) refs.current[i - 1]?.focus();
   };
 
   if (verified) return (
     <div className="flex items-center gap-2 bg-emerald-50 border border-emerald-200 rounded-xl px-4 py-3">
-      <CheckCircle2 size={16} className="text-emerald-600" />
+      <CheckCircle2 size={16} className="text-emerald-600 flex-shrink-0" />
       <span className="text-emerald-700 font-semibold text-sm">Mobile Verified ✓</span>
     </div>
   );
   return (
-    <div className="space-y-2">
-      <motion.div className="flex gap-2"
+    <div className="space-y-2 w-full max-w-full overflow-hidden">
+      <motion.div className="grid grid-cols-6 gap-1.5 sm:gap-2 w-full max-w-full box-border"
         animate={wrong ? { x: [-6, 6, -5, 5, -3, 3, 0] } : {}} transition={{ duration: 0.5 }}>
         {digits.map((d, i) => (
           <input key={i} ref={el => { refs.current[i] = el; }} type="text" inputMode="numeric"
             maxLength={1} value={d} disabled={checking}
-            onChange={e => onChange(i, e.target.value)} onKeyDown={e => onKey(i, e)}
-            className={`flex-1 h-12 text-center text-lg font-black rounded-xl border-2 transition-all focus:outline-none ${
+            onChange={e => onChange(i, e.target.value)} onPaste={onPaste} onKeyDown={e => onKey(i, e)}
+            className={`w-full min-w-0 h-11 sm:h-12 text-center text-base sm:text-lg font-black rounded-xl border-2 transition-all focus:outline-none box-border ${
               wrong ? "border-red-400 bg-red-50 text-red-600"
               : d ? "border-emerald-400 bg-emerald-50 text-emerald-800"
               : "border-slate-200 bg-white text-slate-900 focus:border-slate-400"
@@ -122,14 +138,13 @@ export default function CitizenForm({ lang }: Props) {
   const router = useRouter();
   const { login } = useSession();
 
-  const [mode, setMode] = useState<"login" | "register">("login");
+  const [mode, setMode] = useState<"login" | "register" | "forgot">("login");
 
   // ── Login state ──────────────────────────────────────────────────────────
   const [loginMobile,      setLoginMobile]      = useState("");
   const [loginPassword,    setLoginPassword]    = useState("");
   const [loginChallenge,   setLoginChallenge]   = useState("");
-  const [loginDemoOtp,     setLoginDemoOtp]     = useState("");
-  const [loginSimulated,   setLoginSimulated]   = useState(false);
+  const [loginOtpProvider, setLoginOtpProvider] = useState<SmsProvider>("textbee");
   const [loginSendingOtp,  setLoginSendingOtp]  = useState(false);
   const [loginOtpSent,     setLoginOtpSent]     = useState(false);
   const [loginOtpVerified, setLoginOtpVerified] = useState(false);
@@ -138,7 +153,21 @@ export default function CitizenForm({ lang }: Props) {
   const [loginLoading,     setLoginLoading]     = useState(false);
   const [loginSuccess,     setLoginSuccess]     = useState(false);
   const [showLoginPw,      setShowLoginPw]      = useState(false);
-  const [toastOtp,         setToastOtp]         = useState<{ mobile: string; otp: string; key: number } | null>(null);
+  const [resetSuccessBanner, setResetSuccessBanner] = useState("");
+
+  // ── Forgot Password state ────────────────────────────────────────────────
+  const [forgotMobile,       setForgotMobile]       = useState("");
+  const [forgotChallenge,    setForgotChallenge]    = useState("");
+  const [forgotOtpProvider,  setForgotOtpProvider]  = useState<SmsProvider>("textbee");
+  const [forgotSendingOtp,   setForgotSendingOtp]   = useState(false);
+  const [forgotOtpSent,      setForgotOtpSent]      = useState(false);
+  const [forgotOtpVerified,  setForgotOtpVerified]  = useState(false);
+  const [forgotOtpCountdown, setForgotOtpCountdown] = useState(0);
+  const [forgotPassword,     setForgotPassword]     = useState("");
+  const [forgotConfirm,      setForgotConfirm]      = useState("");
+  const [forgotError,        setForgotError]        = useState("");
+  const [forgotLoading,      setForgotLoading]      = useState(false);
+  const [forgotSuccess,      setForgotSuccess]      = useState(false);
 
   // ── Register state ───────────────────────────────────────────────────────
   const [regName,         setRegName]         = useState("");
@@ -147,8 +176,7 @@ export default function CitizenForm({ lang }: Props) {
   const [regConfirm,      setRegConfirm]      = useState("");
   const [regAddress,      setRegAddress]      = useState("");
   const [regChallenge,    setRegChallenge]    = useState("");
-  const [regDemoOtp,      setRegDemoOtp]      = useState("");
-  const [regSimulated,    setRegSimulated]    = useState(false);
+  const [regOtpProvider,  setRegOtpProvider]  = useState<SmsProvider>("textbee");
   const [regSendingOtp,   setRegSendingOtp]   = useState(false);
   const [regOtpCountdown, setRegOtpCountdown] = useState(0);
   const [regOtpSent,      setRegOtpSent]      = useState(false);
@@ -182,18 +210,15 @@ export default function CitizenForm({ lang }: Props) {
       return;
     }
     setRegChallenge(res.challengeToken);
-    setRegSimulated(res.simulated);
-    setRegDemoOtp(res.demoOtp ?? "");
+    setRegOtpProvider(res.provider ?? "textbee");
     setRegOtpSent(true);
     setRegOtpVerified(false);
-    if (res.simulated && res.demoOtp) {
-      setToastOtp({ mobile: regMobile, otp: res.demoOtp, key: Date.now() });
-    }
     startCountdown(setRegOtpCountdown);
   };
 
   const handleSendLoginOtp = async () => {
     setLoginError("");
+    setResetSuccessBanner("");
     if (loginMobile.length !== 10) {
       setLoginError("Enter a valid 10-digit mobile number first.");
       return;
@@ -223,14 +248,76 @@ export default function CitizenForm({ lang }: Props) {
     }
 
     setLoginChallenge(res.challengeToken);
-    setLoginSimulated(res.simulated);
-    setLoginDemoOtp(res.demoOtp ?? "");
+    setLoginOtpProvider(res.provider ?? "textbee");
     setLoginOtpSent(true);
     setLoginOtpVerified(false);
-    if (res.simulated && res.demoOtp) {
-      setToastOtp({ mobile: account.mobile, otp: res.demoOtp, key: Date.now() });
-    }
     startCountdown(setLoginOtpCountdown);
+  };
+
+  // ── Forgot Password handlers ─────────────────────────────────────────────
+  const handleSendForgotOtp = async () => {
+    setForgotError("");
+    if (forgotMobile.length !== 10) {
+      setForgotError("Enter your registered 10-digit mobile number first.");
+      return;
+    }
+    const exists = findByMobile(forgotMobile);
+    if (!exists) {
+      setForgotError("This mobile number is not registered. Please sign up first.");
+      return;
+    }
+    setForgotSendingOtp(true);
+    const res = await requestOtpViaApi(exists.mobile, "password_reset");
+    setForgotSendingOtp(false);
+    if (!res.ok || !res.challengeToken) {
+      setForgotError(res.error ?? "Could not send reset OTP via SMS.");
+      return;
+    }
+    setForgotChallenge(res.challengeToken);
+    setForgotOtpProvider(res.provider ?? "textbee");
+    setForgotOtpSent(true);
+    setForgotOtpVerified(false);
+    startCountdown(setForgotOtpCountdown);
+  };
+
+  const handleForgotSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setForgotError("");
+    if (forgotMobile.length !== 10) {
+      setForgotError("Enter a valid 10-digit registered mobile number.");
+      return;
+    }
+    if (!forgotOtpVerified) {
+      setForgotError("Verify your registered mobile via SMS OTP first.");
+      return;
+    }
+    if (forgotPassword.length < 6) {
+      setForgotError("New password must be at least 6 characters.");
+      return;
+    }
+    if (forgotPassword !== forgotConfirm) {
+      setForgotError(t.passwordsMismatch);
+      return;
+    }
+    setForgotLoading(true);
+    try {
+      resetPassword(forgotMobile, forgotPassword);
+      setForgotSuccess(true);
+      await new Promise(r => setTimeout(r, 700));
+      setForgotSuccess(false);
+      setLoginMobile(forgotMobile);
+      setLoginPassword("");
+      setLoginChallenge("");
+      setLoginOtpSent(false);
+      setLoginOtpVerified(false);
+      setLoginError("");
+      setResetSuccessBanner("Password updated! Sign in with your new password and SMS OTP.");
+      setMode("login");
+    } catch (err: unknown) {
+      setForgotError(err instanceof Error ? err.message : "Could not reset password.");
+    } finally {
+      setForgotLoading(false);
+    }
   };
 
   // ── Fill demo ────────────────────────────────────────────────────────────
@@ -238,10 +325,10 @@ export default function CitizenForm({ lang }: Props) {
     setLoginMobile(DEMO_CITIZEN.mobile);
     setLoginPassword(DEMO_CITIZEN.password);
     setLoginChallenge("");
-    setLoginDemoOtp("");
     setLoginOtpSent(false);
     setLoginOtpVerified(false);
     setLoginError("");
+    setResetSuccessBanner("");
   };
 
   // ── Login submit ─────────────────────────────────────────────────────────
@@ -336,28 +423,34 @@ export default function CitizenForm({ lang }: Props) {
   };
 
   return (
-    <div>
-      {toastOtp && (
-        <SmsToast
-          key={toastOtp.key}
-          mobile={toastOtp.mobile}
-          otp={toastOtp.otp}
-          onDismiss={() => setToastOtp(null)}
-          lang={lang}
-        />
-      )}
-      {/* Login / Register tabs */}
-      <div className="flex bg-slate-100 rounded-xl p-1 mb-5">
-        {(["login", "register"] as const).map((m) => (
-          <button key={m} type="button" onClick={() => setMode(m)}
-            className={`flex-1 flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-semibold transition-all ${
-              mode === m ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-700"
-            }`}>
-            {m === "login" ? <LogIn size={13} /> : <UserPlus size={13} />}
-            {m === "login" ? t.login : t.register}
+    <div className="w-full max-w-full overflow-hidden">
+      {/* Login / Register tabs (or Back bar in Forgot mode) */}
+      {mode === "forgot" ? (
+        <div className="flex items-center justify-between mb-4 pb-2 border-b border-slate-100">
+          <button
+            type="button"
+            onClick={() => { setMode("login"); setForgotError(""); }}
+            className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-slate-900 transition-colors"
+          >
+            <ArrowLeft size={14} /> Back to {t.login}
           </button>
-        ))}
-      </div>
+          <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-full">
+            <KeyRound size={11} /> Reset Password
+          </span>
+        </div>
+      ) : (
+        <div className="flex bg-slate-100 rounded-xl p-1 mb-5">
+          {(["login", "register"] as const).map((m) => (
+            <button key={m} type="button" onClick={() => setMode(m)}
+              className={`flex-1 flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-semibold transition-all ${
+                mode === m ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-700"
+              }`}>
+              {m === "login" ? <LogIn size={13} /> : <UserPlus size={13} />}
+              {m === "login" ? t.login : t.register}
+            </button>
+          ))}
+        </div>
+      )}
 
       <AnimatePresence mode="wait">
         {/* ── LOGIN FORM ── */}
@@ -366,6 +459,13 @@ export default function CitizenForm({ lang }: Props) {
             initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -20 }}
             transition={{ duration: 0.25 }} onSubmit={handleLogin} className="space-y-4"
           >
+            {resetSuccessBanner && (
+              <div className="flex items-center gap-2 bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2.5">
+                <CheckCircle2 size={14} className="text-emerald-600 flex-shrink-0" />
+                <p className="text-xs text-emerald-800 font-medium">{resetSuccessBanner}</p>
+              </div>
+            )}
+
             {/* Demo fill */}
             <button type="button" onClick={fillDemo}
               className="w-full flex items-center justify-center gap-2 py-2 bg-emerald-50 border border-emerald-200 text-emerald-700 rounded-xl text-xs font-semibold hover:bg-emerald-100 transition-colors">
@@ -375,9 +475,9 @@ export default function CitizenForm({ lang }: Props) {
             {/* Mobile */}
             <div className="space-y-1.5">
               <label className="block text-xs font-semibold text-slate-600 uppercase tracking-wide">{t.mobileNumber}</label>
-              <div className="flex">
+              <div className="flex min-w-0">
                 <span className="flex items-center px-3.5 bg-slate-50 border border-r-0 border-slate-200 rounded-l-xl text-sm font-semibold text-slate-600 select-none">+91</span>
-                <div className="relative flex-1">
+                <div className="relative flex-1 min-w-0">
                   <Phone size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
                   <input type="tel" value={loginMobile}
                     onChange={e => {
@@ -386,7 +486,6 @@ export default function CitizenForm({ lang }: Props) {
                       setLoginOtpSent(false);
                       setLoginOtpVerified(false);
                       setLoginChallenge("");
-                      setLoginDemoOtp("");
                     }}
                     placeholder="98XXXXXXXX"
                     className="w-full pl-9 pr-4 py-3 bg-white border border-slate-200 rounded-r-xl text-sm placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-400 transition-all"
@@ -397,7 +496,26 @@ export default function CitizenForm({ lang }: Props) {
 
             {/* Password */}
             <div className="space-y-1.5">
-              <label className="block text-xs font-semibold text-slate-600 uppercase tracking-wide">{t.password}</label>
+              <div className="flex items-center justify-between gap-2">
+                <label className="block text-xs font-semibold text-slate-600 uppercase tracking-wide">{t.password}</label>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMode("forgot");
+                    setForgotMobile(loginMobile);
+                    setForgotChallenge("");
+                    setForgotOtpSent(false);
+                    setForgotOtpVerified(false);
+                    setForgotPassword("");
+                    setForgotConfirm("");
+                    setForgotError("");
+                    setResetSuccessBanner("");
+                  }}
+                  className="text-xs font-semibold text-emerald-700 hover:text-emerald-800 hover:underline transition-colors"
+                >
+                  Forgot Password?
+                </button>
+              </div>
               <div className="relative">
                 <input type={showLoginPw ? "text" : "password"} value={loginPassword}
                   onChange={e => { setLoginPassword(e.target.value); setLoginError(""); setLoginOtpSent(false); setLoginOtpVerified(false); }}
@@ -412,7 +530,7 @@ export default function CitizenForm({ lang }: Props) {
             </div>
 
             {/* OTP verification step */}
-            <div className="space-y-2">
+            <div className="space-y-2 w-full max-w-full">
               <label className="block text-xs font-semibold text-slate-600 uppercase tracking-wide">{t.mobileOtpVerification}</label>
               {!loginOtpSent ? (
                 <button type="button" onClick={handleSendLoginOtp}
@@ -423,23 +541,17 @@ export default function CitizenForm({ lang }: Props) {
                     : <>{t.sendOtp} (+91 {loginMobile || "XXXXXXXXXX"})</>}
                 </button>
               ) : (
-                <div className="bg-slate-50 rounded-xl p-3 border border-slate-200 space-y-3">
-                  {loginSimulated && loginDemoOtp ? (
-                    <div className="flex items-center justify-between bg-slate-900 rounded-lg px-3 py-2.5">
-                      <div>
-                        <p className="text-[10px] text-white/40 uppercase tracking-widest mb-0.5">Simulated SMS OTP (Offline Mode)</p>
-                        <p className="text-2xl font-black tracking-[0.3em] text-emerald-400 font-mono tabular-nums select-all">{loginDemoOtp}</p>
-                      </div>
-                      <p className="text-xs text-white/60 font-mono">+91 {maskMobile(loginMobile)}</p>
-                    </div>
-                  ) : (
-                    <div className="bg-emerald-950 text-white rounded-lg px-3 py-2.5">
-                      <p className="text-[10px] text-emerald-300 uppercase tracking-widest font-bold">Real SMS Dispatched via TextBee</p>
-                      <p className="text-xs text-white/85 mt-0.5">
-                        Enter the 6-digit OTP sent to your registered mobile <span className="font-mono font-bold">+91 {maskMobile(loginMobile)}</span>.
-                      </p>
-                    </div>
-                  )}
+                <div className="bg-slate-50 rounded-xl p-2.5 sm:p-3 border border-slate-200 space-y-3 w-full max-w-full box-border overflow-hidden">
+                  <div className={`rounded-lg px-3 py-2.5 text-white ${loginOtpProvider === "fast2sms" ? "bg-amber-950" : "bg-emerald-950"}`}>
+                    <p className={`text-[10px] uppercase tracking-widest font-bold ${loginOtpProvider === "fast2sms" ? "text-amber-300" : "text-emerald-300"}`}>
+                      {loginOtpProvider === "fast2sms" ? "Fast2SMS Backup Gateway" : "SMS OTP Sent"}
+                    </p>
+                    <p className="text-xs text-white/95 mt-0.5 leading-snug">
+                      {loginOtpProvider === "fast2sms"
+                        ? `Primary SIM gateway offline — OTP sent to +91 ${maskMobile(loginMobile)} via Fast2SMS backup.`
+                        : `OTP sent to +91 ${maskMobile(loginMobile)} via SMS.`}
+                    </p>
+                  </div>
                   <SixBoxOtp
                     challengeKey={loginChallenge}
                     onVerifyCode={(code) => verifyOtpViaApi(loginMobile, code, loginChallenge)}
@@ -492,18 +604,18 @@ export default function CitizenForm({ lang }: Props) {
             {/* Mobile + OTP */}
             <div className="space-y-1.5">
               <label className="block text-xs font-semibold text-slate-600 uppercase tracking-wide">{t.mobileNumber}</label>
-              <div className="flex gap-2">
-                <div className="flex flex-1">
+              <div className="flex gap-2 min-w-0">
+                <div className="flex flex-1 min-w-0">
                   <span className="flex items-center px-3 bg-slate-50 border border-r-0 border-slate-200 rounded-l-xl text-sm font-semibold text-slate-600 select-none">+91</span>
                   <input type="tel" value={regMobile}
                     onChange={e => { setRegMobile(e.target.value.replace(/\D/g,"").slice(0,10)); setRegOtpSent(false); setRegOtpVerified(false); setRegError(""); }}
                     placeholder="98XXXXXXXX"
-                    className="flex-1 px-3 py-3 bg-white border border-slate-200 rounded-r-xl text-sm placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-400"
+                    className="flex-1 min-w-0 px-3 py-3 bg-white border border-slate-200 rounded-r-xl text-sm placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-400"
                     maxLength={10} inputMode="numeric" required />
                 </div>
                 <button type="button" onClick={handleSendRegOtp}
                   disabled={regMobile.length < 10 || regOtpVerified || regSendingOtp}
-                  className={`px-3 py-2 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap ${
+                  className={`px-3 py-2 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap flex-shrink-0 ${
                     regOtpVerified ? "bg-emerald-100 text-emerald-700 cursor-default"
                     : "bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed"
                   }`}>
@@ -516,23 +628,17 @@ export default function CitizenForm({ lang }: Props) {
             <AnimatePresence>
               {regOtpSent && !regOtpVerified && (
                 <motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} exit={{ opacity: 0, height: 0 }} className="overflow-hidden">
-                  <div className="bg-slate-50 rounded-xl p-3 border border-slate-200 space-y-3">
-                    {regSimulated && regDemoOtp ? (
-                      <div className="flex items-center justify-between bg-slate-900 rounded-lg px-3 py-2.5">
-                        <div>
-                          <p className="text-[10px] text-white/40 uppercase tracking-widest mb-0.5">Simulated SMS OTP (Offline Mode)</p>
-                          <p className="text-2xl font-black tracking-[0.3em] text-emerald-400 font-mono tabular-nums select-all">{regDemoOtp}</p>
-                        </div>
-                        <p className="text-xs text-white/60 font-mono">+91 {regMobile}</p>
-                      </div>
-                    ) : (
-                      <div className="bg-emerald-950 text-white rounded-lg px-3 py-2.5">
-                        <p className="text-[10px] text-emerald-300 uppercase tracking-widest font-bold">Real SMS Dispatched via TextBee</p>
-                        <p className="text-xs text-white/85 mt-0.5">
-                          Enter the 6-digit OTP sent to <span className="font-mono font-bold">+91 {regMobile}</span>.
-                        </p>
-                      </div>
-                    )}
+                  <div className="bg-slate-50 rounded-xl p-2.5 sm:p-3 border border-slate-200 space-y-3 w-full max-w-full box-border overflow-hidden">
+                    <div className={`rounded-lg px-3 py-2.5 text-white ${regOtpProvider === "fast2sms" ? "bg-amber-950" : "bg-emerald-950"}`}>
+                      <p className={`text-[10px] uppercase tracking-widest font-bold ${regOtpProvider === "fast2sms" ? "text-amber-300" : "text-emerald-300"}`}>
+                        {regOtpProvider === "fast2sms" ? "Fast2SMS Backup Gateway" : "SMS OTP Sent"}
+                      </p>
+                      <p className="text-xs text-white/95 mt-0.5 leading-snug">
+                        {regOtpProvider === "fast2sms"
+                          ? `Primary SIM gateway offline — OTP sent to +91 ${maskMobile(regMobile)} via Fast2SMS backup.`
+                          : `OTP sent to +91 ${maskMobile(regMobile)} via SMS.`}
+                      </p>
+                    </div>
                     <SixBoxOtp
                       challengeKey={regChallenge}
                       onVerifyCode={(code) => verifyOtpViaApi(regMobile, code, regChallenge)}
@@ -602,6 +708,103 @@ export default function CitizenForm({ lang }: Props) {
               {regLoading ? <><Loader2 size={16} className="animate-spin" /> {t.creatingAccount}</>
                : regSuccess ? <><CheckCircle2 size={16} /> {t.accountCreated}</>
                : <>{t.createAccount} <ChevronRight size={16} /></>}
+            </button>
+          </motion.form>
+        )}
+
+        {mode === "forgot" && (
+          <motion.form key="forgot"
+            initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -20 }}
+            transition={{ duration: 0.25 }} onSubmit={handleForgotSubmit} className="space-y-4"
+          >
+            <div className="bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs text-slate-600">
+              Enter your registered mobile number to receive a 6-digit reset OTP via SMS and set a new password. Your saved reports and Civic Impact Points stay intact.
+            </div>
+
+            {/* Registered mobile + Send Reset OTP */}
+            <div className="space-y-1.5">
+              <label className="block text-xs font-semibold text-slate-600 uppercase tracking-wide">{t.mobileNumber}</label>
+              <div className="flex gap-2 min-w-0">
+                <div className="flex flex-1 min-w-0">
+                  <span className="flex items-center px-3 bg-slate-50 border border-r-0 border-slate-200 rounded-l-xl text-sm font-semibold text-slate-600 select-none">+91</span>
+                  <input type="tel" value={forgotMobile}
+                    onChange={e => {
+                      setForgotMobile(e.target.value.replace(/\D/g,"").slice(0,10));
+                      setForgotOtpSent(false);
+                      setForgotOtpVerified(false);
+                      setForgotChallenge("");
+                      setForgotError("");
+                    }}
+                    placeholder="98XXXXXXXX"
+                    className="flex-1 min-w-0 px-3 py-3 bg-white border border-slate-200 rounded-r-xl text-sm placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-400"
+                    maxLength={10} inputMode="numeric" required />
+                </div>
+                <button type="button" onClick={handleSendForgotOtp}
+                  disabled={forgotMobile.length !== 10 || forgotOtpVerified || forgotSendingOtp}
+                  className={`px-3 py-2 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap flex-shrink-0 ${
+                    forgotOtpVerified ? "bg-emerald-100 text-emerald-700 cursor-default"
+                    : "bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed"
+                  }`}>
+                  {forgotOtpVerified ? "Verified ✓" : forgotSendingOtp ? "Sending…" : "Send Reset OTP"}
+                </button>
+              </div>
+            </div>
+
+            {/* Reset OTP 6 boxes */}
+            <AnimatePresence>
+              {forgotOtpSent && (
+                <motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} exit={{ opacity: 0, height: 0 }} className="overflow-hidden">
+                  <div className="bg-slate-50 rounded-xl p-2.5 sm:p-3 border border-slate-200 space-y-3 w-full max-w-full box-border overflow-hidden">
+                    <div className={`rounded-lg px-3 py-2.5 text-white ${forgotOtpProvider === "fast2sms" ? "bg-amber-950" : "bg-emerald-950"}`}>
+                      <p className={`text-[10px] uppercase tracking-widest font-bold ${forgotOtpProvider === "fast2sms" ? "text-amber-300" : "text-emerald-300"}`}>
+                        {forgotOtpProvider === "fast2sms" ? "Fast2SMS Backup Gateway" : "SMS OTP Sent"}
+                      </p>
+                      <p className="text-xs text-white/95 mt-0.5 leading-snug">
+                        {forgotOtpProvider === "fast2sms"
+                          ? `Primary SIM gateway offline — OTP sent to +91 ${maskMobile(forgotMobile)} via Fast2SMS backup.`
+                          : `OTP sent to +91 ${maskMobile(forgotMobile)} via SMS.`}
+                      </p>
+                    </div>
+                    <SixBoxOtp
+                      challengeKey={forgotChallenge}
+                      onVerifyCode={(code) => verifyOtpViaApi(forgotMobile, code, forgotChallenge)}
+                      onVerified={() => { setForgotOtpVerified(true); setForgotError(""); }}
+                      onResend={handleSendForgotOtp}
+                      countdown={forgotOtpCountdown}
+                      verified={forgotOtpVerified}
+                    />
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
+
+            {/* New Password + Confirm */}
+            <PasswordField value={forgotPassword} onChange={v => { setForgotPassword(v); setForgotError(""); }}
+              label="New Password" showStrength lang={lang} id="forgot-pw" />
+
+            <div className="space-y-1">
+              <PasswordField value={forgotConfirm} onChange={v => { setForgotConfirm(v); setForgotError(""); }}
+                label={t.confirmPassword} lang={lang} id="forgot-confirm" />
+              {forgotConfirm && forgotPassword !== forgotConfirm && (
+                <p className="text-xs text-red-500 font-medium">{t.passwordsMismatch}</p>
+              )}
+            </div>
+
+            <AnimatePresence>
+              {forgotError && (
+                <motion.div initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}
+                  className="flex items-center gap-2 bg-red-50 border border-red-200 rounded-xl px-3 py-2.5">
+                  <AlertTriangle size={13} className="text-red-500 flex-shrink-0" />
+                  <p className="text-xs text-red-700 font-medium">{forgotError}</p>
+                </motion.div>
+              )}
+            </AnimatePresence>
+
+            <button type="submit" disabled={forgotLoading || forgotSuccess}
+              className="w-full flex items-center justify-center gap-2 py-3.5 bg-gradient-to-r from-emerald-600 to-emerald-500 text-white rounded-xl font-semibold text-sm hover:from-emerald-700 hover:to-emerald-600 disabled:opacity-50 disabled:cursor-not-allowed transition-all shadow-sm mt-1">
+              {forgotLoading ? <><Loader2 size={16} className="animate-spin" /> Updating Password…</>
+               : forgotSuccess ? <><CheckCircle2 size={16} /> Password Reset ✓</>
+               : <>Update Password <ChevronRight size={16} /></>}
             </button>
           </motion.form>
         )}

@@ -8,7 +8,7 @@ import CivicPassport from "./tabs/CivicPassport";
 import WardScorecard from "./tabs/WardScorecard";
 import { Layers, FileText, BookOpen, BarChart3, ChevronLeft, ChevronRight } from "lucide-react";
 import { MapFilters } from "./MapFilterBar";
-import { CitizenImpactSummary, isIssueOwnedByUser } from "@/lib/civicScore";
+import { CitizenImpactSummary, isIssueOwnedByUser, normalizeOwnerKey } from "@/lib/civicScore";
 import { useSession } from "@/lib/session";
 import { useLanguage } from "@/lib/languageStore";
 
@@ -53,8 +53,9 @@ export default function RightPanel({
 }: Props) {
   const { user } = useSession();
   const { t } = useLanguage();
-  const currentUserPhone = user?.mobile;
-  const currentUserId = user?.mobile ? `cit_${user.mobile}` : undefined;
+  const ownerKey = normalizeOwnerKey(user?.mobile);
+  const currentUserPhone = ownerKey || undefined;
+  const currentUserId = ownerKey ? `cit_${ownerKey}` : undefined;
 
   const TABS: { key: Tab; label: string; icon: React.ReactNode }[] = [
     { key: "feed",      label: t.wardFeed,     icon: <Layers    size={14} /> },
@@ -65,12 +66,20 @@ export default function RightPanel({
 
   const [tab, setTab] = useState<Tab>("feed");
   const syncedFeedIssues = filteredIssues ?? issues;
-  const syncedMyReports = syncedFeedIssues.filter((i) =>
+  const allMyReports = issues.filter((i) =>
     isIssueOwnedByUser(i, currentUserPhone, currentUserId),
   );
-  const totalMyCount = issues.filter((i) =>
-    isIssueOwnedByUser(i, currentUserPhone, currentUserId),
-  ).length;
+  const syncedMyReports = allMyReports.filter((i) => {
+    if (filters.category && i.category !== filters.category) return false;
+    if (filters.priority && (i.priority ?? "normal") !== filters.priority) return false;
+    const q = filters.search.trim().toLowerCase();
+    if (q) {
+      const hay = `${i.title} ${i.landmark} ${i.description} ${i.ticketId} ${i.wardName ?? ""} ${i.districtName ?? ""}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+  const totalMyCount = allMyReports.length;
 
   return (
     <div className="relative h-full w-full flex overflow-hidden">

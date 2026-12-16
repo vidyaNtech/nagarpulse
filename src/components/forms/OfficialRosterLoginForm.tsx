@@ -8,7 +8,6 @@ import {
   ChevronUp, KeyRound, Building2,
 } from "lucide-react";
 import PasswordField from "@/components/PasswordField";
-import SmsToast from "@/components/SmsToast";
 import { Language } from "@/lib/types";
 import { translations } from "@/lib/i18n";
 import { useSession } from "@/lib/session";
@@ -21,7 +20,7 @@ import {
   saveDemoRosterPhone,
   verifyOfficialCredentials,
 } from "@/lib/officialRoster";
-import { requestOtpViaApi, verifyOtpViaApi } from "@/lib/smsClient";
+import { requestOtpViaApi, SmsProvider, verifyOtpViaApi } from "@/lib/smsClient";
 
 interface Props {
   role: "authority" | "subordinate";
@@ -108,6 +107,20 @@ function SixBoxOtp({
     }
   };
 
+  const onPaste = (e: React.ClipboardEvent<HTMLInputElement>) => {
+    if (verified || checking) return;
+    const pasted = e.clipboardData.getData("text").replace(/\D/g, "").slice(0, 6);
+    if (!pasted) return;
+    e.preventDefault();
+    const next = ["", "", "", "", "", ""];
+    for (let idx = 0; idx < pasted.length; idx++) next[idx] = pasted[idx];
+    setDigits(next);
+    setWrong(false);
+    setErrMsg("");
+    refs.current[Math.min(5, pasted.length - 1)]?.focus();
+    if (pasted.length === 6) void check(next);
+  };
+
   const filledCls =
     accent === "amber"
       ? "border-amber-400 bg-amber-50 text-amber-800"
@@ -142,9 +155,9 @@ function SixBoxOtp({
   }
 
   return (
-    <div className="space-y-2">
+    <div className="space-y-2 w-full max-w-full box-border">
       <motion.div
-        className="flex gap-2"
+        className="grid grid-cols-6 gap-1.5 sm:gap-2 w-full max-w-full box-border"
         animate={wrong ? { x: [-6, 6, -5, 5, -3, 3, 0] } : {}}
         transition={{ duration: 0.45 }}
       >
@@ -161,8 +174,9 @@ function SixBoxOtp({
             disabled={checking}
             onChange={(e) => onChange(i, e.target.value)}
             onKeyDown={(e) => onKey(i, e)}
+            onPaste={onPaste}
             aria-label={`OTP digit ${i + 1}`}
-            className={`flex-1 h-12 text-center text-lg font-black rounded-xl border-2 transition-all focus:outline-none ${
+            className={`w-full min-w-0 h-11 sm:h-12 text-center text-lg sm:text-xl font-black rounded-xl border-2 box-border transition-all focus:outline-none ${
               wrong
                 ? "border-red-400 bg-red-50 text-red-600"
                 : d
@@ -216,13 +230,10 @@ export default function OfficialRosterLoginForm({ role, lang }: Props) {
 
   // Step 2: Locked Official Mobile OTP
   const [challengeToken, setChallengeToken] = useState("");
-  const [demoOtp, setDemoOtp] = useState("");
-  const [otpSimulated, setOtpSimulated] = useState(false);
+  const [otpProvider, setOtpProvider] = useState<SmsProvider>("textbee");
   const [sendingOtp, setSendingOtp] = useState(false);
   const [otpCountdown, setOtpCountdown] = useState(0);
   const [otpVerified, setOtpVerified] = useState(false);
-  const [smsToastKey, setSmsToastKey] = useState(0);
-  const [showSmsToast, setShowSmsToast] = useState(false);
 
   // Submit & Demo roster drawer
   const [loading, setLoading] = useState(false);
@@ -315,15 +326,8 @@ export default function OfficialRosterLoginForm({ role, lang }: Props) {
       return false;
     }
     setChallengeToken(res.challengeToken);
-    setOtpSimulated(res.simulated);
-    setDemoOtp(res.demoOtp ?? "");
+    setOtpProvider(res.provider ?? "textbee");
     setOtpVerified(false);
-    if (res.simulated && res.demoOtp) {
-      setSmsToastKey((k) => k + 1);
-      setShowSmsToast(true);
-    } else {
-      setShowSmsToast(false);
-    }
     startOtpCountdown();
     setVerifiedOfficer(member);
     return true;
@@ -411,7 +415,6 @@ export default function OfficialRosterLoginForm({ role, lang }: Props) {
     setStep(1);
     setVerifiedOfficer(null);
     setOtpVerified(false);
-    setShowSmsToast(false);
     setEmpId(member.empId);
     setPassword(member.password);
     setError("");
@@ -421,24 +424,12 @@ export default function OfficialRosterLoginForm({ role, lang }: Props) {
     setStep(1);
     setVerifiedOfficer(null);
     setChallengeToken("");
-    setDemoOtp("");
     setOtpVerified(false);
-    setShowSmsToast(false);
     setError("");
   };
 
   return (
     <div className="space-y-4">
-      {/* Simulated SMS Gateway Toast (only in simulated/offline mode) */}
-      {showSmsToast && verifiedOfficer && otpSimulated && demoOtp && (
-        <SmsToast
-          key={smsToastKey}
-          mobile={maskMobile(verifiedOfficer.mobile)}
-          otp={demoOtp}
-          onDismiss={() => setShowSmsToast(false)}
-          lang={lang}
-        />
-      )}
 
       {/* Official Municipal Roster Only Badge (No open self-signup) */}
       <motion.div
@@ -656,39 +647,22 @@ export default function OfficialRosterLoginForm({ role, lang }: Props) {
             </div>
 
             {/* Locked Official Mobile OTP */}
-            <div className="bg-slate-50 rounded-xl p-3.5 border border-slate-200 space-y-3">
-              {otpSimulated && demoOtp ? (
-                <div className="flex items-center justify-between bg-[#0F172A] rounded-lg px-3 py-2.5">
-                  <div>
-                    <p className="text-[10px] text-white/45 uppercase tracking-widest mb-0.5">
-                      Simulated Official OTP (Offline Mode)
-                    </p>
-                    <p className="text-2xl font-black tracking-[0.3em] text-amber-400 font-mono tabular-nums select-all">
-                      {demoOtp}
-                    </p>
-                  </div>
-                  <div className="text-right">
-                    <p className="text-[10px] text-white/40">Locked Mobile</p>
-                    <p className="text-xs font-mono font-bold text-emerald-300">
-                      +91 {maskMobile(verifiedOfficer.mobile)}
-                    </p>
-                  </div>
+            <div className="bg-slate-50 rounded-xl p-3.5 border border-slate-200 space-y-3 w-full max-w-full box-border overflow-hidden">
+              <div className={`${otpProvider === "fast2sms" ? "bg-amber-950" : "bg-[#0F172A]"} rounded-lg px-3 py-2.5 flex items-center justify-between gap-2`}>
+                <div>
+                  <p className={`text-[10px] uppercase tracking-widest font-bold ${otpProvider === "fast2sms" ? "text-amber-300" : "text-emerald-300"}`}>
+                    {otpProvider === "fast2sms" ? "Fast2SMS Backup Gateway" : "Official SMS Verification"}
+                  </p>
+                  <p className="text-xs text-white/95 mt-0.5 font-medium leading-snug">
+                    {otpProvider === "fast2sms"
+                      ? `Primary SIM gateway offline — OTP sent to +91 ${maskMobile(verifiedOfficer.mobile)} via Fast2SMS backup.`
+                      : `OTP sent to +91 ${maskMobile(verifiedOfficer.mobile)} via SMS.`}
+                  </p>
                 </div>
-              ) : (
-                <div className="bg-[#0F172A] rounded-lg px-3 py-2.5 flex items-center justify-between gap-2">
-                  <div>
-                    <p className="text-[10px] text-emerald-300 uppercase tracking-widest font-bold">
-                      Real SMS Dispatched via TextBee
-                    </p>
-                    <p className="text-xs text-white/85 mt-0.5">
-                      Enter the 6-digit OTP sent to your official phone.
-                    </p>
-                  </div>
-                  <span className="text-xs font-mono font-bold text-emerald-300 flex-shrink-0">
-                    +91 {maskMobile(verifiedOfficer.mobile)}
-                  </span>
-                </div>
-              )}
+                <span className="text-xs font-mono font-bold text-emerald-300 flex-shrink-0">
+                  +91 {maskMobile(verifiedOfficer.mobile)}
+                </span>
+              </div>
 
               <SixBoxOtp
                 challengeKey={challengeToken}

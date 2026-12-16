@@ -22,15 +22,17 @@ import {
   LogOut, Map as MapIcon, LayoutList, AlertTriangle, Clock, CheckCircle2,
   Users, X, Loader2, RefreshCw, ThumbsUp, ChevronLeft, ChevronRight,
   Shield, ArrowLeft, TrendingUp, TrendingDown, Flame, Zap, Smartphone, ExternalLink, Bell,
-  Sparkles, Send, ShieldAlert, Languages, BarChart3, FileDown, Copy, Check,
+  Sparkles, Send, ShieldAlert, Languages, BarChart3, FileDown, Copy, Check, Star,
 } from "lucide-react";
 import { analyzeCivicIssueWithAI, extractWardNumber } from "@/lib/aiAnalyzer";
 import { WORK_ORDER_LANGS, WorkOrderLang } from "@/lib/workOrderI18n";
 import { useLanguage } from "@/lib/languageStore";
 import LanguageSwitcher from "@/components/LanguageSwitcher";
-import { buildWhatsAppSendUrl, sanitizeWhatsAppPhone91 } from "@/lib/whatsappDispatch";
-import { buildWorkOrderPdfInputFromIssue, downloadWorkOrderPdf } from "@/lib/workOrderPdf";
+import { buildWhatsAppSendUrl, copyTextToClipboard, sanitizeWhatsAppPhone91 } from "@/lib/whatsappDispatch";
+import { buildWorkOrderPdfInputFromIssue, downloadAuthorityAuditPdf, downloadWorkOrderPdf } from "@/lib/workOrderPdf";
 import AiAnalysisCard from "@/components/AiAnalysisCard";
+import DelayReportModal from "@/components/DelayReportModal";
+import WardHotspotIntelligence from "./WardHotspotIntelligence";
 import Governance3DAnalytics from "./Governance3DAnalytics";
 
 const LeafletMap = dynamic(() => import("@/components/dashboard/LeafletMap"), {
@@ -102,6 +104,7 @@ function AssignDrawer({
   onOpenStaffManager: () => void;
 }) {
   const {
+    fieldStaff,
     assignIssue,
     getSubordinateForWard,
     getStaffActiveCount,
@@ -114,7 +117,16 @@ function AssignDrawer({
   const issueWard = issue.wardName ?? issue.ward ?? authorityWardName;
   const issueDistrict = issue.districtName ?? "Mysuru";
   const wardNo = issue.wardNumber ?? extractWardNumber(issueWard);
-  const designatedSub = getSubordinateForWard(issue.districtId, issue.wardId, issueWard);
+  const autoMatchedSub = getSubordinateForWard(issue.districtId, issue.wardId, issueWard);
+  const districtRoster = fieldStaff.filter(
+    (s) => (!issue.districtId || s.districtId === issue.districtId) && s.isActive,
+  );
+  const availableOfficers = districtRoster.length > 0 ? districtRoster : fieldStaff;
+  const [selectedOfficerId, setSelectedOfficerId] = useState<string>(
+    autoMatchedSub?.id ?? availableOfficers[0]?.id ?? "",
+  );
+  const designatedSub =
+    availableOfficers.find((s) => s.id === selectedOfficerId) ?? autoMatchedSub;
 
   const liveAi =
     issue.aiAnalysis ??
@@ -213,12 +225,10 @@ function AssignDrawer({
   };
 
   const handleCopyFallback = async () => {
-    try {
-      await navigator.clipboard.writeText(previewDispatchMsg);
+    const ok = await copyTextToClipboard(previewDispatchMsg);
+    if (ok) {
       setCopiedMsg(true);
       setTimeout(() => setCopiedMsg(false), 2500);
-    } catch {
-      // ignore clipboard errors
     }
   };
 
@@ -329,9 +339,9 @@ function AssignDrawer({
             category={issue.category}
           />
 
-          {/* Auto-Matched 1-to-1 Ward Subordinate */}
+          {/* Auto-Matched 1-to-1 Ward Subordinate + Persisted Officer Dropdown */}
           <div className="space-y-2">
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
               <label className="text-xs font-bold text-slate-500 uppercase tracking-wider">
                 {t.designatedSubordinateLabel} (#{wardNo})
               </label>
@@ -343,6 +353,21 @@ function AssignDrawer({
                 {t.editWardOfficer}
               </button>
             </div>
+
+            {availableOfficers.length > 0 && (
+              <select
+                value={designatedSub?.id ?? ""}
+                onChange={(e) => setSelectedOfficerId(e.target.value)}
+                aria-label="Select Ward Officer"
+                className="w-full px-3 py-2.5 min-h-[44px] bg-white border border-slate-200 rounded-xl text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-amber-500"
+              >
+                {availableOfficers.map((off) => (
+                  <option key={off.id} value={off.id}>
+                    {off.name} ({off.empId}) · {off.wardName} · +91 {off.mobile}
+                  </option>
+                ))}
+              </select>
+            )}
 
             {designatedSub ? (
               <div className="rounded-2xl border-2 border-emerald-400 bg-emerald-50/50 p-3.5 flex items-center justify-between gap-3">
@@ -437,10 +462,10 @@ function AssignDrawer({
               <button
                 type="button"
                 onClick={handleCopyFallback}
-                className="flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 text-xs font-bold transition-colors"
+                className="flex items-center justify-center gap-1.5 py-2.5 min-h-[44px] px-3 rounded-xl bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 text-xs font-bold transition-colors"
               >
                 {copiedMsg ? <Check size={13} className="text-emerald-600" /> : <Copy size={13} />}
-                {copiedMsg ? t.copiedFeedback : t.copyMessageLink}
+                {copiedMsg ? t.copiedFeedback : "Copy Field Link & Message"}
               </button>
             </div>
 
@@ -478,7 +503,16 @@ function AssignDrawer({
             className="flex-1 flex items-center justify-center gap-2 py-3 bg-amber-600 text-white rounded-xl text-sm font-bold hover:bg-amber-700 disabled:opacity-40 disabled:cursor-not-allowed transition-colors shadow-sm">
             {saving
               ? <><Loader2 size={15} className="animate-spin" /> {t.dispatchingWait}</>
-              : <><Zap size={15} /> {t.verifyAssignDispatchBtn}</>}
+              : (
+                <>
+                  <Zap size={15} />{" "}
+                  {lang === "kn"
+                    ? "ವಾರ್ಡ್ ಅಧಿಕಾರಿಗೆ ನಿಯೋಜಿಸಿ"
+                    : lang === "hi"
+                    ? "वार्ड अधिकारी को सौंपें"
+                    : "Assign to Ward Officer"}
+                </>
+              )}
           </button>
         </div>
       </motion.div>
@@ -580,19 +614,54 @@ function ProofReview({ issue, onClose, authorityStamp }: {
             <GeoVerifyBadge verified={issue.proofGeoVerified} distanceM={issue.proofGeoDistanceM} />
           )}
 
-          {/* Field notes */}
+          {/* Field notes & attached expense receipts */}
           {liveIssue.fieldNotes && (
-            <div className="bg-blue-50 border border-blue-200 rounded-xl px-4 py-3">
-              <p className="text-xs font-bold text-blue-800 mb-1 uppercase tracking-wide">{t.officerFieldNotes}</p>
+            <div className="bg-blue-50 border border-blue-200 rounded-xl px-4 py-3 space-y-2">
+              <p className="text-xs font-bold text-blue-800 uppercase tracking-wide">{t.officerFieldNotes}</p>
               <p className="text-sm text-blue-700 leading-relaxed">{liveIssue.fieldNotes}</p>
               {liveIssue.claimedExpenseInr && (
-                <p className="text-xs font-mono font-bold text-blue-900 mt-1.5">
-                  {lang === "kn" ? "ಕ್ಲೈಮ್ ಮಾಡಿದ ವೆಚ್ಚ:" : lang === "hi" ? "दावा किया गया खर्च:" : "Claimed Expense:"} ₹{liveIssue.claimedExpenseInr.toLocaleString("en-IN")}
+                <p className="text-xs font-mono font-bold text-blue-900">
+                  {lang === "kn" ? "ಕ್ಲೈಮ್ ಮಾಡಿದ ವೆಚ್ಚ:" : lang === "hi" ? "दावा किया गया खर्च:" : "Cost Spent:"} ₹{liveIssue.claimedExpenseInr.toLocaleString("en-IN")}
                   {liveIssue.expenseBillNote ? ` (${liveIssue.expenseBillNote})` : ""}
                 </p>
               )}
+              {liveIssue.expenseReceipts && liveIssue.expenseReceipts.length > 0 && (
+                <div className="pt-1 space-y-1.5">
+                  <p className="text-[11px] font-bold text-blue-900 uppercase tracking-wide">
+                    Receipts / Expense Bills ({liveIssue.expenseReceipts.length})
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    {liveIssue.expenseReceipts.map((rec, idx) => (
+                      <a
+                        key={`${rec.name}_${idx}`}
+                        href={rec.dataUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="group relative w-16 h-16 rounded-lg overflow-hidden border border-blue-300 bg-white block"
+                        title={rec.name}
+                      >
+                        <img src={rec.dataUrl} alt={rec.name} className="w-full h-full object-cover" />
+                      </a>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           )}
+
+          {/* Authority Verification & Expense Audit PDF Download */}
+          <button
+            type="button"
+            onClick={() => void downloadAuthorityAuditPdf(liveIssue, lang)}
+            className="w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-sm transition-colors"
+          >
+            <FileDown size={14} />{" "}
+            {lang === "kn"
+              ? "ಪರಿಶೀಲನೆ ಮತ್ತು ವೆಚ್ಚ ಆಡಿಟ್ PDF ಡೌನ್‌ಲೋಡ್ ಮಾಡಿ"
+              : lang === "hi"
+              ? "सत्यापन और खर्च ऑडिट PDF डाउनलोड करें"
+              : "Download Verification & Expense Audit PDF"}
+          </button>
 
           {/* NagaraPulse AI Analysis + Fund Misuse Detection */}
           <AiAnalysisCard analysis={liveAi} onRefresh={() => refreshAiAnalysis(liveIssue.id)} />
@@ -668,16 +737,18 @@ function priorityAccent(issue: MapPinType): string {
 }
 
 // ── Issue Row ─────────────────────────────────────────────────────────────────
-function IssueRow({ issue, onAssign, onReview, onFocus, simOffset = 0, inJurisdiction = true }: {
+function IssueRow({ issue, onAssign, onReview, onDelay, onFocus, simOffset = 0, inJurisdiction = true }: {
   issue: MapPinType;
   onAssign: (i: MapPinType) => void;
   onReview: (i: MapPinType) => void;
+  onDelay:  (i: MapPinType) => void;
   onFocus:  (i: MapPinType) => void;
   simOffset?: number;
   inJurisdiction?: boolean;
 }) {
   const [showAudit, setShowAudit] = useState(false);
   const [copiedRow, setCopiedRow] = useState(false);
+  const { fieldStaff, getSubordinateForWard } = useIssues();
   const { lang, t, catLabel, sevLabel, statusLabel } = useLanguage();
   const catCfg  = CATEGORY_CONFIG[issue.category];
   const sevCfg  = SEVERITY_CONFIG[issue.severity];
@@ -687,10 +758,20 @@ function IssueRow({ issue, onAssign, onReview, onFocus, simOffset = 0, inJurisdi
   const awaitingCitizen = issue.status === "pending_approval";
   const isReopened  = issue.status === "reopened";
   const canReassign = issue.status === "assigned" || issue.status === "work_in_progress";
+  const slaInfo = getSlaInfo(issue, simOffset);
+  const isLowSlaTime = Boolean(slaInfo?.isLowTime);
   const historyList = issue.history ?? [];
   const wardNo = issue.wardNumber ?? extractWardNumber(issue.wardName ?? issue.ward);
   const ai = issue.aiAnalysis;
   const auditFlag = ai?.fundMisuseAudit?.status === "flagged";
+
+  // Always resolve the latest edited Ward Officer from persisted localStorage roster when available
+  const livePersistedOfficer =
+    (issue.assignedToId && fieldStaff.find((s) => s.empId === issue.assignedToId)) ||
+    getSubordinateForWard(issue.districtId, issue.wardId, issue.wardName ?? issue.ward);
+  const displayOfficerName = livePersistedOfficer?.name ?? issue.assignedTo;
+  const displayOfficerId = livePersistedOfficer?.empId ?? issue.assignedToId;
+  const displayOfficerPhone = livePersistedOfficer?.mobile ?? issue.assignedToMobile;
 
   const fullDispatchLink = issue.dispatchLink
     ? `${typeof window !== "undefined" ? window.location.origin : ""}${issue.dispatchLink}`
@@ -733,6 +814,25 @@ function IssueRow({ issue, onAssign, onReview, onFocus, simOffset = 0, inJurisdi
         </div>
       )}
 
+      {/* Low remaining time alert banner (<= 25% SLA remaining or overdue) */}
+      {isLowSlaTime && slaInfo && issue.status !== "resolved" && (
+        <div className="bg-red-50 border-b border-red-200 px-4 py-2 flex items-center justify-between gap-2 text-xs text-red-800">
+          <span className="font-bold flex items-center gap-1.5">
+            <Clock size={12} className="text-red-600 flex-shrink-0" />
+            Low Time Remaining ({slaInfo.pctRemaining}% left · {formatRemaining(slaInfo.remainingMs)})
+          </span>
+          {inJurisdiction && (
+            <button
+              type="button"
+              onClick={() => onDelay(issue)}
+              className="px-2 py-0.5 rounded-md bg-red-600 text-white text-[10px] font-bold hover:bg-red-700 transition-colors flex-shrink-0"
+            >
+              Request Extra Time
+            </button>
+          )}
+        </div>
+      )}
+
       <div className="p-4">
         {/* Top row: badges + SLA */}
         <div className="flex items-start justify-between gap-2 mb-2.5">
@@ -772,13 +872,16 @@ function IssueRow({ issue, onAssign, onReview, onFocus, simOffset = 0, inJurisdi
         )}
 
         {/* Assigned officer chip + authority-set deadline */}
-        {issue.assignedTo && (
-          <div className="flex items-center gap-1.5 mb-1">
+        {displayOfficerName && (
+          <div className="flex items-center gap-1.5 mb-1 flex-wrap">
             <div className="w-5 h-5 rounded-full bg-blue-100 flex items-center justify-center text-xs font-bold text-blue-700">
-              {issue.assignedTo[0]}
+              {displayOfficerName[0]}
             </div>
-            <span className="text-xs font-semibold text-blue-700">{issue.assignedTo}</span>
-            <span className="text-xs text-slate-400 font-mono">{issue.assignedToId}</span>
+            <span className="text-xs font-semibold text-blue-700">{displayOfficerName}</span>
+            <span className="text-xs text-slate-400 font-mono">{displayOfficerId}</span>
+            {displayOfficerPhone && (
+              <span className="text-[11px] font-mono text-emerald-700">+91 {displayOfficerPhone}</span>
+            )}
           </div>
         )}
         {issue.deadline && issue.status !== "resolved" && (
@@ -786,6 +889,12 @@ function IssueRow({ issue, onAssign, onReview, onFocus, simOffset = 0, inJurisdi
             <Clock size={11} className="text-slate-400" />
             Due: <strong className="text-slate-800">{issue.deadline}</strong>
           </p>
+        )}
+
+        {issue.delayReason && issue.extraTimeLabel && (
+          <div className="mb-2.5 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5 text-[11px] text-amber-900">
+            <strong>⏱ Official Delay Update ({issue.extraTimeLabel}):</strong> {issue.delayReason}
+          </div>
         )}
 
         {/* Confirmations */}
@@ -830,6 +939,15 @@ function IssueRow({ issue, onAssign, onReview, onFocus, simOffset = 0, inJurisdi
                   <RefreshCw size={12} /> {t.redispatchBtn}
                 </button>
               )}
+              {issue.status !== "resolved" && (
+                <button
+                  type="button"
+                  onClick={() => onDelay(issue)}
+                  className="flex items-center gap-1 px-2.5 py-1.5 bg-amber-50 border border-amber-200 text-amber-800 rounded-lg text-xs font-semibold hover:bg-amber-100 transition-colors"
+                >
+                  <Clock size={12} /> {lang === "kn" ? "ವಿಳಂಬ ವರದಿ" : lang === "hi" ? "देरी रिपोर्ट" : "Report Delay / Extra Time"}
+                </button>
+              )}
             </>
           ) : (
             <span className="px-2.5 py-1 rounded-lg bg-slate-100 border border-slate-200 text-[11px] font-semibold text-slate-500">
@@ -844,6 +962,16 @@ function IssueRow({ issue, onAssign, onReview, onFocus, simOffset = 0, inJurisdi
               className="ml-auto px-2.5 py-1 rounded-lg bg-slate-50 border border-slate-200 text-[11px] font-semibold text-slate-600 hover:bg-slate-100 transition-colors"
             >
               {t.auditTrail} ({historyList.length}) {showAudit ? "▲" : "▼"}
+            </button>
+          )}
+          {(issue.status === "proof_uploaded" || issue.status === "pending_approval" || issue.status === "resolved") && (
+            <button
+              type="button"
+              onClick={() => void downloadAuthorityAuditPdf(issue, lang)}
+              className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-[11px] font-bold text-emerald-700 hover:bg-emerald-100 transition-colors"
+              title="Download Authority Verification & Expense Audit PDF"
+            >
+              <FileDown size={11} /> 📄 Audit PDF
             </button>
           )}
           {issue.dispatchLink && (
@@ -863,9 +991,9 @@ function IssueRow({ issue, onAssign, onReview, onFocus, simOffset = 0, inJurisdi
               >
                 <Smartphone size={11} /> {t.previewFieldTask} <ExternalLink size={10} />
               </Link>
-              {issue.assignedToMobile && (
+              {displayOfficerPhone && (
                 <a
-                  href={buildWhatsAppSendUrl(issue.assignedToMobile, dispatchMsgText)}
+                  href={buildWhatsAppSendUrl(displayOfficerPhone, dispatchMsgText)}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-[11px] font-bold text-emerald-700 hover:bg-emerald-100 transition-colors"
@@ -877,19 +1005,17 @@ function IssueRow({ issue, onAssign, onReview, onFocus, simOffset = 0, inJurisdi
               <button
                 type="button"
                 onClick={async () => {
-                  try {
-                    await navigator.clipboard.writeText(dispatchMsgText);
+                  const ok = await copyTextToClipboard(dispatchMsgText);
+                  if (ok) {
                     setCopiedRow(true);
                     setTimeout(() => setCopiedRow(false), 2000);
-                  } catch {
-                    // ignore
                   }
                 }}
                 className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-50 border border-slate-200 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 transition-colors"
-                title={t.copyMessageLink}
+                title="Copy Field Link & Message"
               >
                 {copiedRow ? <Check size={10} className="text-emerald-600" /> : <Copy size={10} />}
-                {copiedRow ? t.copiedFeedback : t.copyMessageLink}
+                {copiedRow ? t.copiedFeedback : "Copy Field Link & Message"}
               </button>
             </>
           )}
@@ -909,6 +1035,28 @@ function IssueRow({ issue, onAssign, onReview, onFocus, simOffset = 0, inJurisdi
                 · {t.approvedClosedBy} <strong>{issue.resolvedBy}</strong>
                 {issue.resolvedById && <span className="font-mono text-emerald-700"> [{issue.resolvedById}]</span>}
               </span>
+            )}
+          </div>
+        )}
+
+        {/* Synced Citizen Star Rating & Review Comment */}
+        {(typeof issue.citizenRating === "number" || issue.citizenFeedback) && (
+          <div className="mt-2.5 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2 space-y-1">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <span className="inline-flex items-center gap-1 text-xs font-extrabold text-emerald-900">
+                <Star size={12} className="fill-amber-400 text-amber-500" />
+                Citizen Rating: {issue.citizenRating ?? 5}/5 ★
+              </span>
+              {issue.ratedAt && (
+                <span className="text-[10px] font-mono text-emerald-700">
+                  {new Date(issue.ratedAt).toLocaleString("en-IN", { dateStyle: "short", timeStyle: "short" })}
+                </span>
+              )}
+            </div>
+            {issue.citizenFeedback && (
+              <p className="text-xs text-emerald-800 italic leading-snug">
+                &quot;{issue.citizenFeedback}&quot; — {issue.reportedBy}
+              </p>
             )}
           </div>
         )}
@@ -942,7 +1090,7 @@ function IssueRow({ issue, onAssign, onReview, onFocus, simOffset = 0, inJurisdi
 // ── Main Authority Layout ─────────────────────────────────────────────────────
 export default function AuthorityLayout() {
   const { user, logout } = useSession();
-  const { issues, fieldStaff, getStaffActiveCount, latestDispatch, clearLatestDispatch } = useIssues();
+  const { issues, fieldStaff, getStaffActiveCount, latestDispatch, clearLatestDispatch, reportDelay } = useIssues();
   const { forCitizen, markRead } = useNotifications();
   const { t } = useLanguage();
   const router = useRouter();
@@ -953,6 +1101,7 @@ export default function AuthorityLayout() {
   const [jurisdictionScope, setJurisdictionScope] = useState<"mine" | "all">("mine");
   const [assignTarget, setAssignTarget] = useState<MapPinType | null>(null);
   const [reviewTarget, setReviewTarget] = useState<MapPinType | null>(null);
+  const [delayTarget,  setDelayTarget]  = useState<MapPinType | null>(null);
   const [flyTarget,    setFlyTarget]    = useState<{ lat: number; lng: number; zoom: number } | null>(null);
   const [simOffset,    setSimOffset]    = useState(0);
 
@@ -1028,10 +1177,10 @@ export default function AuthorityLayout() {
   const mapFilters: MapFilters = { status: "all", category: "", search: "", ward: "" };
 
   return (
-    <div className="flex flex-col overflow-hidden bg-slate-50" style={{ height: "100dvh" }}>
+    <div className="flex flex-col overflow-hidden bg-slate-50 w-full max-w-full" style={{ height: "100dvh" }}>
       {/* ── Header ── */}
       <header
-        className="bg-gradient-to-r from-amber-900 to-amber-800 text-white px-4 sm:px-6 flex items-center gap-3 shadow-lg flex-shrink-0"
+        className="bg-gradient-to-r from-amber-900 to-amber-800 text-white px-2.5 sm:px-6 flex items-center gap-1.5 sm:gap-3 shadow-lg flex-shrink-0 w-full max-w-full overflow-x-hidden"
         style={{ height: 64 }}
       >
         {/* Brand */}
@@ -1045,7 +1194,7 @@ export default function AuthorityLayout() {
         </div>
 
         {/* Verified Official Badge, Designation & Jurisdiction Lock */}
-        <div className="flex items-center gap-2 bg-white/[0.1] border border-white/20 rounded-xl px-3 py-1.5 ml-1 min-w-0">
+        <div className="flex items-center gap-1.5 sm:gap-2 bg-white/[0.1] border border-white/20 rounded-xl px-2 sm:px-3 py-1 sm:py-1.5 ml-0.5 sm:ml-1 min-w-0 max-w-[145px] sm:max-w-none">
           <Shield size={13} className="text-amber-300 flex-shrink-0" />
           <div className="min-w-0">
             <div className="flex items-center gap-1.5 flex-wrap">
@@ -1074,8 +1223,8 @@ export default function AuthorityLayout() {
         {/* Global Language Switcher */}
         <LanguageSwitcher dark />
 
-        {/* View toggle */}
-        <div className="flex items-center gap-1 bg-black/20 rounded-xl p-1 overflow-x-auto">
+        {/* View toggle (desktop header) */}
+        <div className="hidden lg:flex items-center gap-1 bg-black/20 rounded-xl p-1">
           <button onClick={() => setView("triage")}
             className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${view === "triage" ? "bg-white/20 text-white" : "text-amber-200 hover:text-white"}`}>
             <LayoutList size={13} /> {t.triageTab}
@@ -1095,15 +1244,35 @@ export default function AuthorityLayout() {
         </div>
 
         {/* Avatar */}
-        <div className="w-8 h-8 rounded-full bg-amber-600 flex items-center justify-center text-xs font-bold flex-shrink-0 ring-2 ring-amber-400/40">
+        <div className="hidden sm:flex w-8 h-8 rounded-full bg-amber-600 items-center justify-center text-xs font-bold flex-shrink-0 ring-2 ring-amber-400/40">
           {user?.initials ?? "AU"}
         </div>
 
         <button onClick={handleLogout}
-          className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-white/20 text-white/70 hover:text-white hover:bg-white/10 transition-colors text-xs font-semibold flex-shrink-0">
+          className="flex items-center justify-center gap-1.5 min-h-[40px] sm:min-h-0 px-2.5 py-1.5 rounded-lg border border-white/20 text-white/70 hover:text-white hover:bg-white/10 transition-colors text-xs font-semibold flex-shrink-0">
           <LogOut size={14} /><span className="hidden sm:block">{t.logout}</span>
         </button>
       </header>
+
+      {/* Mobile view toggle bar (prevents header overflow on 360px–430px screens) */}
+      <div className="lg:hidden flex items-center gap-1 bg-amber-950 text-white px-2 py-1.5 overflow-x-auto flex-shrink-0 border-t border-white/10">
+        <button onClick={() => setView("triage")}
+          className={`flex items-center gap-1.5 px-3 py-2 min-h-[44px] rounded-lg text-xs font-semibold transition-colors whitespace-nowrap flex-shrink-0 ${view === "triage" ? "bg-white/20 text-white" : "text-amber-200 hover:text-white"}`}>
+          <LayoutList size={13} /> {t.triageTab}
+        </button>
+        <button onClick={() => setView("analytics")}
+          className={`flex items-center gap-1.5 px-3 py-2 min-h-[44px] rounded-lg text-xs font-semibold transition-colors whitespace-nowrap flex-shrink-0 ${view === "analytics" ? "bg-white/20 text-white" : "text-amber-200 hover:text-white"}`}>
+          <BarChart3 size={13} /> {t.analytics3dTab}
+        </button>
+        <button onClick={() => setView("staff")}
+          className={`flex items-center gap-1.5 px-3 py-2 min-h-[44px] rounded-lg text-xs font-semibold transition-colors whitespace-nowrap flex-shrink-0 ${view === "staff" ? "bg-white/20 text-white" : "text-amber-200 hover:text-white"}`}>
+          <Users size={13} /> {t.wardSubordinatesTab}
+        </button>
+        <button onClick={() => setView("map")}
+          className={`flex items-center gap-1.5 px-3 py-2 min-h-[44px] rounded-lg text-xs font-semibold transition-colors whitespace-nowrap flex-shrink-0 ${view === "map" ? "bg-white/20 text-white" : "text-amber-200 hover:text-white"}`}>
+          <MapIcon size={13} /> {t.mapBtn}
+        </button>
+      </div>
 
       {simOffset > 0 && (
         <TimeDemoBar simOffset={simOffset} onAdvance={handleAdvanceSim} onReset={handleResetSim} />
@@ -1152,7 +1321,7 @@ export default function AuthorityLayout() {
       {view === "triage" ? (
         <div className="flex flex-col flex-1 overflow-hidden">
           {/* ── KPI tiles ── */}
-          <div className="flex-shrink-0 grid grid-cols-4 gap-2 p-3 bg-white border-b border-slate-200">
+          <div className="flex-shrink-0 grid grid-cols-2 sm:grid-cols-4 gap-2 p-3 bg-white border-b border-slate-200">
             {KPIs.map((kpi) => {
               const isActive = filterStatus === kpi.key;
               return (
@@ -1206,6 +1375,12 @@ export default function AuthorityLayout() {
 
           {/* ── Issue list ── */}
           <div className="flex-1 overflow-y-auto">
+            <WardHotspotIntelligence
+              districtName={authorityDistrictName}
+              districtIssues={scopedIssues}
+              fieldStaff={fieldStaff.filter((s) => !authorityDistrictId || s.districtId === authorityDistrictId)}
+              simOffset={simOffset}
+            />
             <div className="flex items-center justify-between px-4 py-2.5 sticky top-0 bg-slate-50/95 backdrop-blur-sm border-b border-slate-100 z-10 gap-2 flex-wrap">
               <p className="text-xs font-bold text-slate-500 uppercase tracking-wide">
                 {displayIssues.length} {t.issuesCountLabel}
@@ -1258,6 +1433,7 @@ export default function AuthorityLayout() {
                     inJurisdiction={isInJurisdiction(issue)}
                     onAssign={i => setAssignTarget(i)}
                     onReview={i => setReviewTarget(i)}
+                    onDelay={i => setDelayTarget(i)}
                     onFocus={i => { setFlyTarget({ lat: i.lat, lng: i.lng, zoom: 16 }); setView("map"); }} />
                 ))}
               </div>
@@ -1321,6 +1497,26 @@ export default function AuthorityLayout() {
         {reviewTarget && (
           <ProofReview issue={reviewTarget} authorityStamp={authorityStamp}
             onClose={() => setReviewTarget(null)} />
+        )}
+      </AnimatePresence>
+
+      <AnimatePresence>
+        {delayTarget && (
+          <DelayReportModal
+            ticketId={delayTarget.ticketId}
+            issueTitle={delayTarget.title}
+            onClose={() => setDelayTarget(null)}
+            onSubmit={(reason, extraHours, extraTimeLabel) => {
+              reportDelay(
+                delayTarget.id,
+                reason,
+                extraHours,
+                extraTimeLabel,
+                authorityStamp,
+                "authority",
+              );
+            }}
+          />
         )}
       </AnimatePresence>
     </div>

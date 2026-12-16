@@ -22,7 +22,7 @@ import { FieldDispatchRecord, buildDispatchMessage, useIssues } from "@/lib/issu
 import { CATEGORY_CONFIG } from "@/lib/categoryConfig";
 import { maskMobile } from "@/lib/officialRoster";
 import { WORK_ORDER_LANGS, WorkOrderLang, getWorkOrderCopy } from "@/lib/workOrderI18n";
-import { buildWhatsAppSendUrl } from "@/lib/whatsappDispatch";
+import { buildWhatsAppSendUrl, copyTextToClipboard } from "@/lib/whatsappDispatch";
 import { downloadWorkOrderPdf } from "@/lib/workOrderPdf";
 
 interface Props {
@@ -82,12 +82,10 @@ export default function SmsToast({ mobile = "", otp, dispatch, onDismiss, lang: 
 
   const handleCopyMessage = async () => {
     if (!dispatchMessage) return;
-    try {
-      await navigator.clipboard.writeText(dispatchMessage);
+    const ok = await copyTextToClipboard(dispatchMessage);
+    if (ok) {
       setCopied(true);
       setTimeout(() => setCopied(false), 2500);
-    } catch {
-      // ignore clipboard errors
     }
   };
 
@@ -132,7 +130,7 @@ export default function SmsToast({ mobile = "", otp, dispatch, onDismiss, lang: 
           animate={{ opacity: 1, x: 0, scale: 1 }}
           exit={{ opacity: 0, x: 80, scale: 0.95 }}
           transition={{ type: "spring", stiffness: 340, damping: 28 }}
-          className="fixed top-4 right-4 z-[950] w-80 sm:w-[420px] rounded-2xl shadow-2xl overflow-hidden border border-emerald-200 bg-white"
+          className="fixed top-4 right-3 left-3 sm:left-auto sm:right-4 z-[950] w-auto sm:w-[420px] max-w-[420px] rounded-2xl shadow-2xl overflow-hidden border border-emerald-200 bg-white"
           role="alert"
           aria-live="assertive"
         >
@@ -260,7 +258,7 @@ export default function SmsToast({ mobile = "", otp, dispatch, onDismiss, lang: 
                   className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold transition-colors border border-slate-200"
                 >
                   {copied ? <Check size={12} className="text-emerald-600" /> : <Copy size={12} />}
-                  {copied ? t.copiedFeedback : t.copyMessageLink}
+                  {copied ? t.copiedFeedback : "Copy Field Link & Message"}
                 </button>
                 <Link
                   href={dispatch.magicLink}

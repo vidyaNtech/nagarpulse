@@ -92,8 +92,18 @@ export function buildDispatchMessage(
 const STORAGE_ISSUES_KEY = "nagarpulse_issues_v3";
 const STORAGE_DISPATCHES_KEY = "nagarpulse_dispatches_v2";
 const STORAGE_ACTIVE_TOKENS_KEY = "nagarpulse_dispatch_tokens_v1";
-const STORAGE_STAFF_KEY = "nagarpulse_ward_staff_v2";
+const STORAGE_STAFF_KEY = "nagarpulse_ward_officers_v1";
+const LEGACY_STORAGE_STAFF_KEY = "nagarpulse_ward_staff_v2";
 const STORAGE_USER_CONFIRMS_KEY = "nagarpulse_user_confirms_v2";
+
+function writeJsonStorage(key: string, value: unknown): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // Ignore quota errors
+  }
+}
 
 export interface StoredDispatchTokenEntry {
   token: string;
@@ -129,7 +139,7 @@ export function ticketSlug(ticketId: string): string {
 }
 
 export function buildMagicLink(ticketId: string, token: string): string {
-  return `/field-task/${encodeURIComponent(ticketSlug(ticketId))}?token=${encodeURIComponent(token)}`;
+  return `/field-task/${encodeURIComponent(ticketSlug(ticketId))}?d=${encodeURIComponent(token)}`;
 }
 
 function makeDispatchToken(): string {
@@ -330,6 +340,15 @@ interface IssueCtx {
     proofLng?: number,
     claimedExpenseInr?: number,
     expenseBillNote?: string,
+    expenseReceipts?: { name: string; dataUrl: string }[],
+  ) => void;
+  reportDelay: (
+    id: string,
+    reason: string,
+    extraHours: number,
+    extraTimeLabel: string,
+    official: string | OfficerStamp,
+    role: "authority" | "subordinate",
   ) => void;
   findIssueBySlug: (slug: string) => MapPin | undefined;
   ensureCitySeedIssues: (districtId: string, wardId?: string, wardName?: string, districtName?: string) => void;
@@ -365,6 +384,7 @@ const Ctx = createContext<IssueCtx>({
   rejectProof: () => {},
   acknowledgeIssue: () => {},
   submitProof: () => {},
+  reportDelay: () => {},
   registerTokenIssue: () => null,
   findIssueBySlug: () => undefined,
   ensureCitySeedIssues: () => {},
@@ -394,78 +414,88 @@ export function IssueProvider({ children }: { children: ReactNode }) {
   const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const { addNotification, removeNotificationsForIssue } = useNotifications();
 
-  // Hydrate shared state from localStorage so magic links opened in new tabs work seamlessly
+  // Hydrate shared state from localStorage so magic links & logins stay synced across reloads/tabs
   useEffect(() => {
     if (typeof window === "undefined") return;
-    try {
-      const savedIssues = window.localStorage.getItem(STORAGE_ISSUES_KEY);
-      if (savedIssues) {
-        const parsed = JSON.parse(savedIssues) as MapPin[];
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          // Ensure seed_comm_* mock issues never retain colliding demo/real test phones from older caches
-          const sanitizedParsed = parsed.map((item) => {
-            if (item.reporterId?.startsWith("seed_comm_")) {
-              const seedMatch = SEEDED_MOCK_ISSUES.find((s) => s.id === item.id);
-              if (seedMatch) {
-                return {
-                  ...item,
-                  reportedByMobile: seedMatch.reportedByMobile,
-                  reporterPhone: seedMatch.reporterPhone,
-                  isMine: false,
-                };
-              }
-            }
-            return item;
-          });
-          const parsedIds = new Set(sanitizedParsed.map((i) => i.id));
-          const missingSeeds = SEEDED_MOCK_ISSUES.filter((s) => !parsedIds.has(s.id));
-          const merged = [...sanitizedParsed, ...missingSeeds];
-          issuesRef.current = merged;
-          setIssues(merged);
+
+    const sanitizeStoredIssues = (parsed: MapPin[]): MapPin[] => {
+      const sanitizedParsed = parsed.map((item) => {
+        if (item.reporterId?.startsWith("seed_comm_")) {
+          const seedMatch = SEEDED_MOCK_ISSUES.find((s) => s.id === item.id);
+          if (seedMatch) {
+            return {
+              ...item,
+              reportedByMobile: seedMatch.reportedByMobile,
+              reporterPhone: seedMatch.reporterPhone,
+              isMine: false,
+            };
+          }
         }
-      }
-      const savedStaff = window.localStorage.getItem(STORAGE_STAFF_KEY);
-      if (savedStaff) {
-        const parsedS = JSON.parse(savedStaff) as Subordinate[];
-        if (Array.isArray(parsedS) && parsedS.length > 0) {
-          const parsedWardIds = new Set(parsedS.map((s) => s.wardId));
-          const missingWards = ALL_DEFAULT_SUBORDINATES.filter((s) => !parsedWardIds.has(s.wardId));
-          const mergedStaff = [...parsedS, ...missingWards];
-          fieldStaffRef.current = mergedStaff;
-          setFieldStaff(mergedStaff);
+        return item;
+      });
+      const parsedIds = new Set(sanitizedParsed.map((i) => i.id));
+      const missingSeeds = SEEDED_MOCK_ISSUES.filter((s) => !parsedIds.has(s.id));
+      return [...sanitizedParsed, ...missingSeeds];
+    };
+
+    const syncFromStorage = () => {
+      try {
+        const savedIssues = window.localStorage.getItem(STORAGE_ISSUES_KEY);
+        if (savedIssues) {
+          const parsed = JSON.parse(savedIssues) as MapPin[];
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            const merged = sanitizeStoredIssues(parsed);
+            issuesRef.current = merged;
+            setIssues(merged);
+          }
         }
-      }
-      const savedDispatches = window.localStorage.getItem(STORAGE_DISPATCHES_KEY);
-      if (savedDispatches) {
-        const parsedD = JSON.parse(savedDispatches) as FieldDispatchRecord[];
-        if (Array.isArray(parsedD) && parsedD.length > 0) {
-          dispatchesRef.current = parsedD;
-          setDispatches(parsedD);
+        const savedStaff =
+          window.localStorage.getItem(STORAGE_STAFF_KEY) ??
+          window.localStorage.getItem(LEGACY_STORAGE_STAFF_KEY);
+        if (savedStaff) {
+          const parsedS = JSON.parse(savedStaff) as Subordinate[];
+          if (Array.isArray(parsedS) && parsedS.length > 0) {
+            const parsedWardIds = new Set(parsedS.map((s) => s.wardId));
+            const missingWards = ALL_DEFAULT_SUBORDINATES.filter((s) => !parsedWardIds.has(s.wardId));
+            const mergedStaff = [...parsedS, ...missingWards];
+            fieldStaffRef.current = mergedStaff;
+            setFieldStaff(mergedStaff);
+            writeJsonStorage(STORAGE_STAFF_KEY, mergedStaff);
+          }
         }
-      }
-      const savedTokens = window.localStorage.getItem(STORAGE_ACTIVE_TOKENS_KEY);
-      if (savedTokens) {
-        const parsedT = JSON.parse(savedTokens) as Record<string, StoredDispatchTokenEntry>;
-        if (parsedT && typeof parsedT === "object") {
-          const mergedT = { ...SEEDED_ACTIVE_TOKENS, ...parsedT };
-          activeTokensRef.current = mergedT;
-          setActiveTokens(mergedT);
+        const savedDispatches = window.localStorage.getItem(STORAGE_DISPATCHES_KEY);
+        if (savedDispatches) {
+          const parsedD = JSON.parse(savedDispatches) as FieldDispatchRecord[];
+          if (Array.isArray(parsedD) && parsedD.length > 0) {
+            dispatchesRef.current = parsedD;
+            setDispatches(parsedD);
+          }
         }
-      }
-      const savedConfirms = window.localStorage.getItem(STORAGE_USER_CONFIRMS_KEY);
-      if (savedConfirms) {
-        const parsedC = JSON.parse(savedConfirms) as Record<string, string[]>;
-        if (parsedC && typeof parsedC === "object") {
-          userConfirmsRef.current = parsedC;
-          setUserConfirms(parsedC);
+        const savedTokens = window.localStorage.getItem(STORAGE_ACTIVE_TOKENS_KEY);
+        if (savedTokens) {
+          const parsedT = JSON.parse(savedTokens) as Record<string, StoredDispatchTokenEntry>;
+          if (parsedT && typeof parsedT === "object") {
+            const mergedT = { ...SEEDED_ACTIVE_TOKENS, ...parsedT };
+            activeTokensRef.current = mergedT;
+            setActiveTokens(mergedT);
+          }
         }
+        const savedConfirms = window.localStorage.getItem(STORAGE_USER_CONFIRMS_KEY);
+        if (savedConfirms) {
+          const parsedC = JSON.parse(savedConfirms) as Record<string, string[]>;
+          if (parsedC && typeof parsedC === "object") {
+            userConfirmsRef.current = parsedC;
+            setUserConfirms(parsedC);
+          }
+        }
+      } catch {
+        // Ignore storage read errors
       }
-    } catch {
-      // Ignore storage read errors
-    } finally {
-      hydratedRef.current = true;
-      setIsHydrated(true);
-    }
+    };
+
+    syncFromStorage();
+    hydratedRef.current = true;
+    setIsHydrated(true);
 
     // Cross-tab real-time sync whenever another tab updates localStorage
     const onStorage = (e: StorageEvent) => {
@@ -474,8 +504,9 @@ export function IssueProvider({ children }: { children: ReactNode }) {
         if (e.key === STORAGE_ISSUES_KEY) {
           const parsed = JSON.parse(e.newValue) as MapPin[];
           if (Array.isArray(parsed)) {
-            issuesRef.current = parsed;
-            setIssues(parsed);
+            const merged = sanitizeStoredIssues(parsed);
+            issuesRef.current = merged;
+            setIssues(merged);
           }
         } else if (e.key === STORAGE_STAFF_KEY) {
           const parsedS = JSON.parse(e.newValue) as Subordinate[];
@@ -506,8 +537,17 @@ export function IssueProvider({ children }: { children: ReactNode }) {
         // ignore cross-tab parse errors
       }
     };
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") syncFromStorage();
+    };
     window.addEventListener("storage", onStorage);
-    return () => window.removeEventListener("storage", onStorage);
+    window.addEventListener("focus", syncFromStorage);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.removeEventListener("storage", onStorage);
+      window.removeEventListener("focus", syncFromStorage);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
   }, []);
 
   useEffect(() => {
@@ -593,6 +633,7 @@ export function IssueProvider({ children }: { children: ReactNode }) {
         title:         issue.title,
         statusFrom:    issue.status,
         statusTo,
+        kind:          "status",
         message:       statusMessage(statusTo, issue.ticketId, assignedTo),
         citizenMobile,
         actionRating:  statusTo === "pending_approval",
@@ -632,6 +673,7 @@ export function IssueProvider({ children }: { children: ReactNode }) {
       const nextConfirms = { ...userConfirmsRef.current, [userKey]: [...existing, id] };
       userConfirmsRef.current = nextConfirms;
       setUserConfirms(nextConfirms);
+      writeJsonStorage(STORAGE_USER_CONFIRMS_KEY, nextConfirms);
     }
 
     const nextIssues = issuesRef.current.map((iss) => {
@@ -651,7 +693,36 @@ export function IssueProvider({ children }: { children: ReactNode }) {
     });
     issuesRef.current = nextIssues;
     setIssues(nextIssues);
-  }, []);
+    writeJsonStorage(STORAGE_ISSUES_KEY, nextIssues);
+    const hypedTarget = nextIssues.find((i) => i.id === id);
+    if (hypedTarget && userKey) {
+      addNotification({
+        ticketId: hypedTarget.ticketId,
+        issueId: hypedTarget.id,
+        title: hypedTarget.title,
+        statusFrom: hypedTarget.status,
+        statusTo: hypedTarget.status,
+        kind: "impact",
+        pointsDelta: 5,
+        message: `+5 Civic Impact Points earned for confirming ${hypedTarget.ticketId} (${hypedTarget.confirmations} total supports).`,
+        citizenMobile: userKey,
+      });
+    }
+    const ownerPhone = hypedTarget?.reporterPhone ?? hypedTarget?.reportedByMobile;
+    if (hypedTarget && ownerPhone && ownerPhone !== userKey) {
+      addNotification({
+        ticketId: hypedTarget.ticketId,
+        issueId: hypedTarget.id,
+        title: hypedTarget.title,
+        statusFrom: hypedTarget.status,
+        statusTo: hypedTarget.status,
+        kind: "impact",
+        pointsDelta: 10,
+        message: `+10 Civic Impact Points earned — a neighbor confirmed your report ${hypedTarget.ticketId}!`,
+        citizenMobile: ownerPhone,
+      });
+    }
+  }, [addNotification]);
 
   const getUserConfirmedIds = useCallback((userKey?: string) => {
     if (!userKey) return [];
@@ -690,6 +761,7 @@ export function IssueProvider({ children }: { children: ReactNode }) {
     });
     issuesRef.current = nextIssues;
     setIssues(nextIssues);
+    writeJsonStorage(STORAGE_ISSUES_KEY, nextIssues);
   }, []);
 
   const addIssueComment = useCallback((
@@ -706,13 +778,38 @@ export function IssueProvider({ children }: { children: ReactNode }) {
     const nextIssues = [normalized, ...issuesRef.current];
     issuesRef.current = nextIssues;
     setIssues(nextIssues);
+    writeJsonStorage(STORAGE_ISSUES_KEY, nextIssues);
     setLastSubmittedIssueId(normalized.id);
+    const reporterMobile = normalized.reporterPhone ?? normalized.reportedByMobile;
+    if (reporterMobile) {
+      addNotification({
+        ticketId: normalized.ticketId,
+        issueId: normalized.id,
+        title: normalized.title,
+        statusFrom: null,
+        statusTo: "submitted",
+        kind: "status",
+        message: `${normalized.ticketId} submitted & routed to ${normalized.districtName ?? "Mysuru"} Authority (${normalized.wardName ?? ""}).`,
+        citizenMobile: reporterMobile,
+      });
+      addNotification({
+        ticketId: normalized.ticketId,
+        issueId: normalized.id,
+        title: normalized.title,
+        statusFrom: null,
+        statusTo: "submitted",
+        kind: "impact",
+        pointsDelta: 50,
+        message: `+50 Civic Impact Points awarded for reporting ${normalized.ticketId}!`,
+        citizenMobile: reporterMobile,
+      });
+    }
     if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current);
     highlightTimerRef.current = setTimeout(() => {
       setLastSubmittedIssueId((curr) => (curr === normalized.id ? null : curr));
     }, 12000);
     return normalized;
-  }, []);
+  }, [addNotification]);
 
   const deleteIssue = useCallback((
     id: string,
@@ -726,10 +823,12 @@ export function IssueProvider({ children }: { children: ReactNode }) {
     const nextIssues = issuesRef.current.filter((i) => i.id !== id);
     issuesRef.current = nextIssues;
     setIssues(nextIssues);
+    writeJsonStorage(STORAGE_ISSUES_KEY, nextIssues);
 
     const nextDispatches = dispatchesRef.current.filter((d) => d.issueId !== id);
     dispatchesRef.current = nextDispatches;
     setDispatches(nextDispatches);
+    writeJsonStorage(STORAGE_DISPATCHES_KEY, nextDispatches);
 
     const slugKey = ticketSlug(target.ticketId).toUpperCase();
     if (activeTokensRef.current[slugKey]) {
@@ -737,6 +836,7 @@ export function IssueProvider({ children }: { children: ReactNode }) {
       delete nextTokens[slugKey];
       activeTokensRef.current = nextTokens;
       setActiveTokens(nextTokens);
+      writeJsonStorage(STORAGE_ACTIVE_TOKENS_KEY, nextTokens);
     }
 
     removeNotificationsForIssue(id);
@@ -778,6 +878,7 @@ export function IssueProvider({ children }: { children: ReactNode }) {
         completionDate: reopen ? undefined : nowIso.slice(0, 10),
         citizenRating: reopen ? undefined : rating,
         citizenFeedback: feedback,
+        ratedAt: reopen ? undefined : nowIso,
         history: appendHistory(
           iss, citizenName, "citizen",
           reopen
@@ -788,8 +889,25 @@ export function IssueProvider({ children }: { children: ReactNode }) {
     });
     issuesRef.current = nextIssues;
     setIssues(nextIssues);
+    writeJsonStorage(STORAGE_ISSUES_KEY, nextIssues);
     notify(target, reopen ? "reopened" : "resolved");
-  }, [notify]);
+    if (!reopen) {
+      const ownerMobile = target.reporterPhone ?? target.reportedByMobile ?? requesterPhone;
+      if (ownerMobile) {
+        addNotification({
+          ticketId: target.ticketId,
+          issueId: target.id,
+          title: target.title,
+          statusFrom: "pending_approval",
+          statusTo: "resolved",
+          kind: "impact",
+          pointsDelta: 40,
+          message: `+40 Civic Impact Points awarded for verifying & closing ${target.ticketId}!`,
+          citizenMobile: ownerMobile,
+        });
+      }
+    }
+  }, [notify, addNotification]);
 
   const assignIssue = useCallback((
     id: string,
@@ -872,9 +990,13 @@ export function IssueProvider({ children }: { children: ReactNode }) {
       return {
         ...iss,
         status: "assigned" as IssueStatus,
+        assignedWard: wardName,
         assignedTo: sub.name,
         assignedToId: sub.empId,
         assignedToMobile: sub.mobile,
+        assignedSubordinateId: sub.empId,
+        assignedSubordinateName: sub.name,
+        assignedSubordinatePhone: sub.mobile,
         assignedBy: stamp.name,
         assignedById: stamp.empId,
         dispatchToken: token,
@@ -896,10 +1018,12 @@ export function IssueProvider({ children }: { children: ReactNode }) {
 
     issuesRef.current = nextIssues;
     setIssues(nextIssues);
+    writeJsonStorage(STORAGE_ISSUES_KEY, nextIssues);
 
     const nextDispatches = [record, ...dispatchesRef.current.filter((d) => d.issueId !== id)];
     dispatchesRef.current = nextDispatches;
     setDispatches(nextDispatches);
+    writeJsonStorage(STORAGE_DISPATCHES_KEY, nextDispatches);
 
     const slugKey = ticketSlug(target.ticketId).toUpperCase();
     const nextTokens = {
@@ -908,6 +1032,7 @@ export function IssueProvider({ children }: { children: ReactNode }) {
     };
     activeTokensRef.current = nextTokens;
     setActiveTokens(nextTokens);
+    writeJsonStorage(STORAGE_ACTIVE_TOKENS_KEY, nextTokens);
 
     setLatestDispatch(record);
 
@@ -940,6 +1065,7 @@ export function IssueProvider({ children }: { children: ReactNode }) {
     });
     issuesRef.current = nextIssues;
     setIssues(nextIssues);
+    writeJsonStorage(STORAGE_ISSUES_KEY, nextIssues);
     notify(target, "pending_approval");
   }, [notify]);
 
@@ -977,6 +1103,7 @@ export function IssueProvider({ children }: { children: ReactNode }) {
     });
     issuesRef.current = nextIssues;
     setIssues(nextIssues);
+    writeJsonStorage(STORAGE_ISSUES_KEY, nextIssues);
     if (target) notify(target, "work_in_progress");
   }, [notify]);
 
@@ -989,6 +1116,7 @@ export function IssueProvider({ children }: { children: ReactNode }) {
     proofLng?: number,
     claimedExpenseInr?: number,
     expenseBillNote?: string,
+    expenseReceipts?: { name: string; dataUrl: string }[],
   ) => {
     const target = issuesRef.current.find((i) => i.id === id);
     const stamp = normalizeStamp(officer);
@@ -1011,6 +1139,10 @@ export function IssueProvider({ children }: { children: ReactNode }) {
       const validClaim = typeof claimedExpenseInr === "number" && Number.isFinite(claimedExpenseInr) && claimedExpenseInr > 0
         ? Math.round(claimedExpenseInr)
         : iss.claimedExpenseInr;
+      const mergedReceipts =
+        expenseReceipts && expenseReceipts.length > 0
+          ? expenseReceipts
+          : iss.expenseReceipts;
       const updatedAudit = evaluateFundMisuse(baseAi.estimatedTotalCostInr, validClaim, {
         issueId: iss.id,
         expenseBillNote: expenseBillNote?.trim() || iss.expenseBillNote,
@@ -1025,6 +1157,7 @@ export function IssueProvider({ children }: { children: ReactNode }) {
         fieldNotes,
         claimedExpenseInr: validClaim,
         expenseBillNote: expenseBillNote?.trim() || iss.expenseBillNote,
+        expenseReceipts: mergedReceipts,
         aiAnalysis: { ...baseAi, fundMisuseAudit: updatedAudit },
         proofSubmittedAt: new Date().toISOString(),
         proofLat,
@@ -1042,8 +1175,85 @@ export function IssueProvider({ children }: { children: ReactNode }) {
     });
     issuesRef.current = nextIssues;
     setIssues(nextIssues);
+    writeJsonStorage(STORAGE_ISSUES_KEY, nextIssues);
     if (target) notify(target, "proof_uploaded", stamp.name);
   }, [notify]);
+
+  const reportDelay = useCallback((
+    id: string,
+    reason: string,
+    extraHours: number,
+    extraTimeLabel: string,
+    official: string | OfficerStamp,
+    role: "authority" | "subordinate",
+  ) => {
+    const cleanReason = reason.trim();
+    if (!cleanReason || extraHours <= 0) return;
+    const target = issuesRef.current.find((i) => i.id === id);
+    if (!target || target.status === "resolved") return;
+
+    const stamp = normalizeStamp(official);
+    const nowIso = new Date().toISOString();
+    const roleLabel = role === "authority" ? "District Authority" : "Ward Subordinate";
+
+    const nextIssues = issuesRef.current.map((iss) => {
+      if (iss.id !== id) return iss;
+      const baseDeadlineMs = iss.deadline
+        ? new Date(`${iss.deadline}T23:59:59`).getTime()
+        : Date.now() + 2 * 86_400_000;
+      const safeBase = Number.isFinite(baseDeadlineMs) ? baseDeadlineMs : Date.now();
+      const updatedDeadline = new Date(safeBase + extraHours * 3_600_000).toISOString().slice(0, 10);
+      const entry = {
+        id: `dly_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        at: nowIso,
+        by: stamp.name,
+        empId: stamp.empId,
+        role,
+        reason: cleanReason,
+        extraHours,
+        extraTimeLabel,
+      };
+      return {
+        ...iss,
+        deadline: updatedDeadline,
+        extraTimeHours: (iss.extraTimeHours ?? 0) + extraHours,
+        extraTimeLabel,
+        delayReason: cleanReason,
+        delayUpdatedAt: nowIso,
+        delayUpdatedBy: stamp.name,
+        delayUpdatedByRole: role,
+        delayReports: [entry, ...(iss.delayReports ?? [])],
+        history: appendHistory(
+          iss,
+          stamp,
+          role,
+          `Official Delay / Time Extension (${extraTimeLabel}) by ${formatStampLabel(stamp)}`,
+          cleanReason,
+        ),
+      };
+    });
+
+    issuesRef.current = nextIssues;
+    setIssues(nextIssues);
+    writeJsonStorage(STORAGE_ISSUES_KEY, nextIssues);
+
+    const citizenMobile = target.reporterPhone ?? target.reportedByMobile;
+    if (citizenMobile) {
+      addNotification({
+        ticketId: target.ticketId,
+        issueId: target.id,
+        title: target.title,
+        statusFrom: target.status,
+        statusTo: target.status,
+        kind: "delay",
+        extraTimeLabel,
+        officialName: stamp.name,
+        officialRole: role,
+        message: `${target.ticketId} — Official Delay Update from ${stamp.name} (${roleLabel}): "${cleanReason}" · Extra time needed: ${extraTimeLabel}.`,
+        citizenMobile,
+      });
+    }
+  }, [addNotification]);
 
   const getSubordinateForWard = useCallback((
     districtId?: string,
@@ -1136,6 +1346,46 @@ export function IssueProvider({ children }: { children: ReactNode }) {
 
     fieldStaffRef.current = nextStaff;
     setFieldStaff(nextStaff);
+    writeJsonStorage(STORAGE_STAFF_KEY, nextStaff);
+
+    // Propagate edited Ward Officer name/phone to active tickets & dispatches for this ward/empId
+    const nextIssues = issuesRef.current.map((iss) => {
+      if (iss.status === "resolved") return iss;
+      const matchesWard =
+        iss.wardId === savedMember.wardId ||
+        (iss.wardName && iss.wardName.trim().toLowerCase() === savedMember.wardName.trim().toLowerCase());
+      const matchesOfficer = iss.assignedToId === savedMember.empId || iss.assignedSubordinateId === savedMember.empId;
+      if (!matchesWard && !matchesOfficer) return iss;
+      if (iss.status === "submitted" && !iss.assignedTo) return iss;
+      return {
+        ...iss,
+        assignedTo: savedMember.name,
+        assignedToId: savedMember.empId,
+        assignedToMobile: savedMember.mobile,
+        assignedSubordinateId: savedMember.empId,
+        assignedSubordinateName: savedMember.name,
+        assignedSubordinatePhone: savedMember.mobile,
+      };
+    });
+    issuesRef.current = nextIssues;
+    setIssues(nextIssues);
+    writeJsonStorage(STORAGE_ISSUES_KEY, nextIssues);
+
+    const nextDisps = dispatchesRef.current.map((d) =>
+      d.wardName.trim().toLowerCase() === savedMember.wardName.trim().toLowerCase() ||
+      d.subordinateEmpId === savedMember.empId
+        ? {
+            ...d,
+            subordinateName: savedMember.name,
+            subordinateEmpId: savedMember.empId,
+            subordinateMobile: savedMember.mobile,
+          }
+        : d,
+    );
+    dispatchesRef.current = nextDisps;
+    setDispatches(nextDisps);
+    writeJsonStorage(STORAGE_DISPATCHES_KEY, nextDisps);
+
     return { ok: true as const, member: savedMember };
   }, []);
 
@@ -1178,6 +1428,7 @@ export function IssueProvider({ children }: { children: ReactNode }) {
     const nextStaff = [member, ...fieldStaffRef.current];
     fieldStaffRef.current = nextStaff;
     setFieldStaff(nextStaff);
+    writeJsonStorage(STORAGE_STAFF_KEY, nextStaff);
     return { ok: true as const, member };
   }, []);
 
@@ -1187,6 +1438,7 @@ export function IssueProvider({ children }: { children: ReactNode }) {
     );
     fieldStaffRef.current = nextStaff;
     setFieldStaff(nextStaff);
+    writeJsonStorage(STORAGE_STAFF_KEY, nextStaff);
   }, []);
 
   const getStaffActiveCount = useCallback((empId: string) => {
@@ -1391,7 +1643,7 @@ export function IssueProvider({ children }: { children: ReactNode }) {
       lastSubmittedIssueId, clearLastSubmittedIssue,
       confirmIssue, getUserConfirmedIds, addComment, addIssueComment, submitNewIssue, deleteIssue, refreshAiAnalysis,
       citizenVerify, assignIssue, approveProof, rejectProof,
-      acknowledgeIssue, submitProof, registerTokenIssue, findIssueBySlug, ensureCitySeedIssues,
+      acknowledgeIssue, submitProof, reportDelay, registerTokenIssue, findIssueBySlug, ensureCitySeedIssues,
     }}>
       {children}
     </Ctx.Provider>

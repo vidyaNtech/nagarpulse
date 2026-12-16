@@ -7,6 +7,7 @@ import DashboardHeader from "./DashboardHeader";
 import RightPanel from "./RightPanel";
 import ReportDrawer from "./ReportDrawer";
 import ResolvedProofModal from "./ResolvedProofModal";
+import CitizenProfileModal from "./CitizenProfileModal";
 import MapFilterBar, { MapFilters } from "./MapFilterBar";
 import TimeDemoBar from "@/components/TimeDemoBar";
 import { MapPin } from "@/lib/mockData";
@@ -16,7 +17,7 @@ import { useSession } from "@/lib/session";
 import { useIssues } from "@/lib/issueStore";
 import { useLanguage } from "@/lib/languageStore";
 import { applyTimeEscalations } from "@/lib/slaUtils";
-import { computeCitizenImpact } from "@/lib/civicScore";
+import { computeCitizenImpact, isIssueOwnedByUser, normalizeOwnerKey } from "@/lib/civicScore";
 import {
   DEFAULT_FILTERS,
   filterIssues,
@@ -40,7 +41,7 @@ const MIN_PANEL_WIDTH = 320;
 const MAX_PANEL_WIDTH_RATIO = 0.65;
 
 export default function DashboardLayout() {
-  const { user } = useSession();
+  const { user, isHydrated, logout } = useSession();
   const { t, catLabel, statusLabel, sevLabel } = useLanguage();
   const router   = useRouter();
   const {
@@ -56,22 +57,33 @@ export default function DashboardLayout() {
   } = useIssues();
 
   useEffect(() => {
+    if (!isHydrated) return;
     if (!user) router.replace("/");
-  }, [user, router]);
+  }, [isHydrated, user, router]);
 
-  const currentUserPhone = user?.mobile;
-  const currentUserId = user?.mobile ? `cit_${user.mobile}` : undefined;
+  const ownerKey = normalizeOwnerKey(user?.mobile);
+  const currentUserPhone = ownerKey || undefined;
+  const currentUserId = ownerKey ? `cit_${ownerKey}` : undefined;
 
   const [proofModalIssue, setProofModal] = useState<MapPin | null>(null);
   const [focusCommentOnOpen, setFocusCommentOnOpen] = useState(false);
   const [previewIssue, setPreviewIssue]  = useState<MapPin | null>(null);
   const [selectedIssueId, setSelectedIssueId] = useState<string | null>(null);
   const [drawerOpen, setDrawerOpen]      = useState(false);
+  const [profileOpen, setProfileOpen]    = useState(false);
   const [hypeToast, setHypeToast]        = useState<string | null>(null);
   const [filters, setFilters]            = useState<MapFilters>(() => ({
     ...DEFAULT_FILTERS,
     districtId: user?.districtId || "mysuru",
   }));
+
+  useEffect(() => {
+    if (user?.districtId) {
+      setFilters((prev) =>
+        prev.districtId === user.districtId ? prev : { ...prev, districtId: user.districtId, ward: "" },
+      );
+    }
+  }, [user?.mobile, user?.districtId]);
   const [flyTarget, setFlyTarget]        = useState<FlyTarget | null>(null);
   const [mobileView, setMobileView]      = useState<"map" | "feed">("map");
   const [simOffset, setSimOffset]        = useState(0);
@@ -281,12 +293,27 @@ export default function DashboardLayout() {
     }
   }, []);
 
+  if (!isHydrated) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-slate-50 text-xs font-semibold text-slate-500">
+        Restoring session…
+      </div>
+    );
+  }
   if (!user) return null;
   const effectivePanelWidth = collapsed ? 0 : panelWidth;
+  const myOwnedIssues = displayIssues.filter((i) =>
+    isIssueOwnedByUser(i, currentUserPhone, currentUserId),
+  );
+  const myActiveCount = myOwnedIssues.filter((i) => i.status !== "resolved").length;
+  const myClosedCount = myOwnedIssues.filter((i) => i.status === "resolved").length;
 
   return (
-    <div className="flex flex-col overflow-hidden" style={{ height: "100dvh" }}>
-      <DashboardHeader onReport={() => setDrawerOpen(true)} civicScore={civicScore}
+    <div className="flex flex-col overflow-hidden w-full max-w-full" style={{ height: "100dvh" }}>
+      <DashboardHeader
+        onReport={() => setDrawerOpen(true)}
+        civicScore={civicScore}
+        onProfileClick={() => setProfileOpen(true)}
         onOpenIssue={(issueId, actionRating) => {
           const issue = displayIssues.find((i) => i.id === issueId);
           if (issue) {
@@ -300,10 +327,10 @@ export default function DashboardLayout() {
       )}
 
       {/* Mobile toggle */}
-      <div className="lg:hidden flex border-b border-slate-200 bg-white flex-shrink-0">
+      <div className="lg:hidden flex border-b border-slate-200 bg-white flex-shrink-0 w-full max-w-full">
         {(["map", "feed"] as const).map((v) => (
           <button key={v} onClick={() => setMobileView(v)}
-            className={`flex-1 py-2.5 text-sm font-semibold transition-colors ${mobileView === v ? "text-emerald-700 border-b-2 border-emerald-600" : "text-slate-500"}`}>
+            className={`flex-1 min-h-[44px] py-2.5 text-sm font-semibold transition-colors ${mobileView === v ? "text-emerald-700 border-b-2 border-emerald-600" : "text-slate-500"}`}>
             {v === "map" ? t.wardMapTab : t.feedReportsTab}
           </button>
         ))}
@@ -363,7 +390,7 @@ export default function DashboardLayout() {
 
         {/* Right panel */}
         <div
-          className={`${mobileView === "feed" ? "flex w-full" : "hidden"} lg:flex lg:flex-shrink-0 lg:w-[var(--panel-w)] h-full min-h-0 overflow-hidden`}
+          className={`${mobileView === "feed" ? "flex w-full max-w-full" : "hidden"} lg:flex lg:flex-shrink-0 lg:w-[var(--panel-w)] h-full min-h-0 overflow-hidden`}
           style={{ "--panel-w": `${effectivePanelWidth}px` } as React.CSSProperties}
         >
           <RightPanel
@@ -490,6 +517,24 @@ export default function DashboardLayout() {
             onAddComment={handleAddComment}
             onConfirm={(id) => handleConfirm(id)}
             hasConfirmed={confirmedByMeIds.includes(proofModalIssue.id)}
+          />
+        )}
+      </AnimatePresence>
+
+      <AnimatePresence>
+        {profileOpen && user && (
+          <CitizenProfileModal
+            user={user}
+            submittedCount={myOwnedIssues.length}
+            activeCount={myActiveCount}
+            closedCount={myClosedCount}
+            impactSummary={impactSummary}
+            onClose={() => setProfileOpen(false)}
+            onLogout={() => {
+              setProfileOpen(false);
+              logout();
+              router.replace("/");
+            }}
           />
         )}
       </AnimatePresence>

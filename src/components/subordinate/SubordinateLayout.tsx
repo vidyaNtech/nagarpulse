@@ -441,10 +441,10 @@ export default function SubordinateLayout() {
   const mapFilters: MapFilters = { status: "all", category: "", search: "", ward: "" };
 
   return (
-    <div className="flex flex-col overflow-hidden bg-slate-50" style={{ height: "100dvh" }}>
+    <div className="flex flex-col overflow-hidden bg-slate-50 w-full max-w-full" style={{ height: "100dvh" }}>
       {/* ── Header ── */}
       <header
-        className="bg-gradient-to-r from-blue-900 to-blue-800 text-white px-4 sm:px-6 flex items-center gap-3 shadow-lg flex-shrink-0"
+        className="bg-gradient-to-r from-blue-900 to-blue-800 text-white px-2.5 sm:px-6 flex items-center gap-1.5 sm:gap-3 shadow-lg flex-shrink-0 w-full max-w-full overflow-x-hidden"
         style={{ height: 64 }}
       >
         {/* Brand */}
@@ -458,7 +458,7 @@ export default function SubordinateLayout() {
         </div>
 
         {/* Verified Official Badge, Designation & Jurisdiction Lock */}
-        <div className="flex items-center gap-2 bg-white/[0.1] border border-white/20 rounded-xl px-3 py-1.5 ml-1 min-w-0">
+        <div className="flex items-center gap-1.5 sm:gap-2 bg-white/[0.1] border border-white/20 rounded-xl px-2 sm:px-3 py-1 sm:py-1.5 ml-0.5 sm:ml-1 min-w-0 max-w-[145px] sm:max-w-none">
           <FileText size={13} className="text-blue-300 flex-shrink-0" />
           <div className="min-w-0">
             <div className="flex items-center gap-1.5 flex-wrap">
@@ -487,8 +487,8 @@ export default function SubordinateLayout() {
         {/* Global Language Switcher */}
         <LanguageSwitcher dark />
 
-        {/* View toggle */}
-        <div className="flex items-center gap-1 bg-black/20 rounded-xl p-1">
+        {/* View toggle (desktop) */}
+        <div className="hidden sm:flex items-center gap-1 bg-black/20 rounded-xl p-1">
           <button onClick={() => setView("tasks")}
             className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${view === "tasks" ? "bg-white/20 text-white" : "text-blue-200 hover:text-white"}`}>
             <ClipboardList size={13} /> {t.tasksTab}
@@ -500,15 +500,27 @@ export default function SubordinateLayout() {
         </div>
 
         {/* Avatar */}
-        <div className="w-8 h-8 rounded-full bg-blue-600 flex items-center justify-center text-xs font-bold flex-shrink-0 ring-2 ring-blue-400/40">
+        <div className="hidden sm:flex w-8 h-8 rounded-full bg-blue-600 items-center justify-center text-xs font-bold flex-shrink-0 ring-2 ring-blue-400/40">
           {user?.initials ?? "JE"}
         </div>
 
         <button onClick={handleLogout}
-          className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-white/20 text-white/70 hover:text-white hover:bg-white/10 transition-colors text-xs font-semibold flex-shrink-0">
+          className="flex items-center justify-center gap-1.5 min-h-[40px] sm:min-h-0 px-2.5 py-1.5 rounded-lg border border-white/20 text-white/70 hover:text-white hover:bg-white/10 transition-colors text-xs font-semibold flex-shrink-0">
           <LogOut size={14} /><span className="hidden sm:block">{t.logout}</span>
         </button>
       </header>
+
+      {/* Mobile view toggle bar */}
+      <div className="sm:hidden flex items-center gap-1.5 bg-blue-950 text-white px-2.5 py-1.5 border-t border-white/10 flex-shrink-0">
+        <button onClick={() => setView("tasks")}
+          className={`flex-1 flex items-center justify-center gap-1.5 py-2 min-h-[44px] rounded-lg text-xs font-semibold transition-colors ${view === "tasks" ? "bg-white/20 text-white" : "text-blue-200 hover:text-white"}`}>
+          <ClipboardList size={13} /> {t.tasksTab}
+        </button>
+        <button onClick={() => setView("map")}
+          className={`flex-1 flex items-center justify-center gap-1.5 py-2 min-h-[44px] rounded-lg text-xs font-semibold transition-colors ${view === "map" ? "bg-white/20 text-white" : "text-blue-200 hover:text-white"}`}>
+          <MapIcon size={13} /> {t.mapBtn}
+        </button>
+      </div>
 
       {simOffset > 0 && (
         <TimeDemoBar simOffset={simOffset} onAdvance={handleAdvanceSim} onReset={handleResetSim} />
@@ -517,7 +529,7 @@ export default function SubordinateLayout() {
       {view === "tasks" ? (
         <div className="flex flex-col flex-1 overflow-hidden">
           {/* Stats strip */}
-          <div className="flex-shrink-0 grid grid-cols-4 gap-0 bg-white border-b border-slate-200">
+          <div className="flex-shrink-0 grid grid-cols-2 sm:grid-cols-4 gap-0 bg-white border-b border-slate-200">
             {TAB_CFG_LOCAL.map(tCfg => (
               <div key={tCfg.key} className="flex flex-col items-center justify-center py-3 border-r border-slate-100 last:border-r-0">
                 <span className={`text-xl font-black tabular-nums ${

@@ -1,3 +1,5 @@
+import { normalizePhone10 } from "./civicScore";
+
 /**
  * citizenRegistry.ts
  * Persistent citizen account store backed by localStorage.
@@ -60,7 +62,9 @@ function save(accounts: CitizenAccount[]): void {
 
 /** Find an account by mobile number */
 export function findByMobile(mobile: string): CitizenAccount | null {
-  return load().find((a) => a.mobile === mobile) ?? null;
+  const norm = normalizePhone10(mobile);
+  if (!norm) return null;
+  return load().find((a) => normalizePhone10(a.mobile) === norm) ?? null;
 }
 
 /** Validate credentials — returns account on success or null */
@@ -68,18 +72,48 @@ export function authenticate(mobile: string, password: string): CitizenAccount |
   const acc = findByMobile(mobile);
   if (!acc) return null;
   if (acc.password !== password) return null;
-  return acc;
+  return { ...acc, mobile: normalizePhone10(acc.mobile) || acc.mobile };
 }
 
 /** Register a new account — throws if mobile already taken */
 export function register(account: CitizenAccount): CitizenAccount {
+  const normMobile = normalizePhone10(account.mobile) || account.mobile.trim();
   const accounts = load();
-  if (accounts.some((a) => a.mobile === account.mobile)) {
+  if (accounts.some((a) => normalizePhone10(a.mobile) === normMobile)) {
     throw new Error("An account with this mobile number already exists.");
   }
-  const withDefaults: CitizenAccount = { ...account, trustScore: 0, registeredAt: new Date().toISOString() };
+  const withDefaults: CitizenAccount = {
+    ...account,
+    mobile: normMobile,
+    trustScore: 0,
+    registeredAt: new Date().toISOString(),
+  };
   save([...accounts, withDefaults]);
   return withDefaults;
+}
+
+/** Updates a registered citizen's password in place while preserving mobile, profile & existing reports/points. */
+export function resetPassword(mobile: string, newPassword: string): CitizenAccount {
+  const normMobile = normalizePhone10(mobile);
+  if (normMobile.length !== 10) {
+    throw new Error("Enter a valid 10-digit registered mobile number.");
+  }
+  if (newPassword.length < 6) {
+    throw new Error("Password must be at least 6 characters.");
+  }
+  const accounts = load();
+  const idx = accounts.findIndex((a) => normalizePhone10(a.mobile) === normMobile);
+  if (idx === -1) {
+    throw new Error("No citizen account found for this mobile number.");
+  }
+  const updatedAccount: CitizenAccount = {
+    ...accounts[idx],
+    mobile: normMobile,
+    password: newPassword,
+  };
+  const next = accounts.map((a, i) => (i === idx ? updatedAccount : a));
+  save(next);
+  return updatedAccount;
 }
 
 /** Update trust score delta (clamped 0-100) */

@@ -17,10 +17,11 @@ import { getConfirmationTier } from "@/lib/slaUtils";
 import { findSimilarIssues, SimilarIssueMatch } from "@/lib/duplicateDetection";
 import { detectCategoryFromText } from "@/lib/voiceUtils";
 import { useSession } from "@/lib/session";
+import { normalizeOwnerKey } from "@/lib/civicScore";
 import { useLanguage } from "@/lib/languageStore";
 import { CATEGORY_ICON_META, normalizeWardAndDistrict, resolveNonOverlappingCoords, isValidLatLng, readImageFileAsDataUrl } from "@/lib/issueUtils";
 import { analyzeCivicIssueWithAI, extractWardNumber } from "@/lib/aiAnalyzer";
-import AiAnalysisCard from "@/components/AiAnalysisCard";
+import CitizenAiEstimateCard from "@/components/CitizenAiEstimateCard";
 
 interface Props {
   existingIssues: MapPinType[];
@@ -541,23 +542,6 @@ function Step3({
     setSpeechSupported(supported);
   }, []);
 
-  const liveAiPreview = useMemo(
-    () =>
-      analyzeCivicIssueWithAI({
-        image: preview ?? undefined,
-        title: title || `${CATEGORY_CONFIG[category].label} at ${wardName}`,
-        description,
-        category,
-        severity,
-        districtName,
-        wardName,
-        landmark,
-        lat,
-        lng,
-      }),
-    [preview, title, description, category, severity, districtName, wardName, landmark, lat, lng],
-  );
-
   const liveMatches = useMemo(
     () =>
       findSimilarIssues(
@@ -652,17 +636,17 @@ function Step3({
           <div className="text-slate-400"><Camera size={28} /></div>
           <p className="text-sm font-semibold text-slate-700">{t.addPhotoEvidence}</p>
           <p className="text-xs text-slate-500">{t.gpsTimestampNote}</p>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap justify-center gap-2">
             <button type="button" onClick={handleCapture}
-              className="flex items-center gap-2 px-4 py-2 bg-emerald-600 text-white rounded-xl text-sm font-semibold hover:bg-emerald-700 transition-colors">
+              className="flex items-center justify-center gap-2 px-4 py-2.5 min-h-[44px] bg-emerald-600 text-white rounded-xl text-sm font-semibold hover:bg-emerald-700 transition-colors">
               <Camera size={14} /> {t.captureBtn}
             </button>
             <button type="button" onClick={() => fileRef.current?.click()}
-              className="flex items-center gap-2 px-4 py-2 bg-white border border-slate-200 text-slate-700 rounded-xl text-sm font-semibold hover:bg-slate-50 transition-colors">
+              className="flex items-center justify-center gap-2 px-4 py-2.5 min-h-[44px] bg-white border border-slate-200 text-slate-700 rounded-xl text-sm font-semibold hover:bg-slate-50 transition-colors">
               <Upload size={14} /> {t.uploadBtn}
             </button>
           </div>
-          <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={handleFile} />
+          <input ref={fileRef} type="file" accept="image/*" capture="environment" className="hidden" onChange={handleFile} />
         </div>
       ) : (
         <div className="relative rounded-2xl overflow-hidden border border-slate-200">
@@ -795,12 +779,14 @@ function Step3({
         </div>
       </div>
 
-      {/* Live NagaraPulse AI Cost, Crew, Materials & Prevention Preview */}
-      <AiAnalysisCard
-        analysis={liveAiPreview}
-        compact
-        title={t.aiPreviewTitle}
+      {/* Live Citizen AI Image & Severity Minimum Time-to-Resolve Estimate (no internal cost/crew/audit exposure) */}
+      <CitizenAiEstimateCard
+        image={preview ?? undefined}
         category={category}
+        severity={severity}
+        title={title}
+        description={description}
+        landmark={landmark}
       />
 
       {/* Real-time Duplicate Detection Preview Card right above Submit */}
@@ -944,9 +930,20 @@ function TicketReceipt({
           <span className="text-xs text-amber-400">{t.queuedForDispatch}</span>
         </div>
       </div>
-      {submittedIssue?.aiAnalysis && (
+      {submittedIssue && (
         <div className="w-full text-left">
-          <AiAnalysisCard analysis={submittedIssue.aiAnalysis} category={submittedIssue.category} />
+          <CitizenAiEstimateCard
+            image={submittedIssue.beforeImage}
+            category={submittedIssue.category}
+            severity={submittedIssue.severity}
+            title={submittedIssue.title}
+            description={submittedIssue.description}
+            landmark={submittedIssue.landmark}
+            extraTimeHours={submittedIssue.extraTimeHours}
+            extraTimeLabel={submittedIssue.extraTimeLabel}
+            delayReason={submittedIssue.delayReason}
+            delayUpdatedBy={submittedIssue.delayUpdatedBy}
+          />
         </div>
       )}
       <div className="bg-emerald-50 border border-emerald-200 rounded-xl px-4 py-3 w-full">
@@ -1043,6 +1040,7 @@ export default function ReportDrawer({ existingIssues, onClose, onSubmit, onConf
       existingIssues.length + 1,
     );
     const reporter = user?.name ?? "Ramesh K.";
+    const ownerKey = normalizeOwnerKey(user?.mobile);
     const nowIso = new Date().toISOString();
     const landmarkStr = locationData.landmark.trim() || loc.wardName;
     const aiAnalysis = analyzeCivicIssueWithAI({
@@ -1071,9 +1069,10 @@ export default function ReportDrawer({ existingIssues, onClose, onSubmit, onConf
       status: "submitted",
       confirmations: 0,
       reportedBy: reporter,
-      reportedByMobile: user?.mobile,
-      reporterId: user?.mobile ? `cit_${user.mobile}` : undefined,
-      reporterPhone: user?.mobile,
+      reporterName: reporter,
+      reportedByMobile: ownerKey || undefined,
+      reporterId: ownerKey ? `cit_${ownerKey}` : undefined,
+      reporterPhone: ownerKey || undefined,
       reportedAt: nowIso,
       description,
       x: Math.max(120, Math.min(680, Math.round(400 + (coords.lng - loc.wardLng) * 18000))),

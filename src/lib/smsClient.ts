@@ -1,5 +1,10 @@
+export type SmsProvider = "textbee" | "fast2sms";
+
 export interface ClientSmsResult {
   ok: boolean;
+  success?: boolean;
+  provider?: SmsProvider;
+  fallbackUsed?: boolean;
   simulated: boolean;
   to?: string;
   error?: string;
@@ -7,9 +12,11 @@ export interface ClientSmsResult {
 
 export interface RequestOtpResult {
   ok: boolean;
+  success?: boolean;
+  provider?: SmsProvider;
+  fallbackUsed?: boolean;
   simulated: boolean;
   challengeToken?: string;
-  demoOtp?: string;
   error?: string;
 }
 
@@ -21,18 +28,23 @@ export async function sendSmsViaApi(to: string, message: string): Promise<Client
       body: JSON.stringify({ to, message }),
     });
     const data = (await res.json()) as ClientSmsResult;
-    if (!res.ok) {
-      return { ok: false, simulated: false, error: data.error ?? "Failed to send SMS" };
+    if (!res.ok || !data.ok) {
+      return {
+        ok: false,
+        success: false,
+        simulated: false,
+        error: data.error ?? "Failed to send SMS",
+      };
     }
     return data;
   } catch {
-    return { ok: true, simulated: true };
+    return { ok: false, success: false, simulated: false, error: "Network error reaching SMS gateway." };
   }
 }
 
 export async function requestOtpViaApi(
   to: string,
-  purpose: "citizen_login" | "citizen_register" | "authority_login",
+  purpose: "citizen_login" | "citizen_register" | "authority_login" | "password_reset",
 ): Promise<RequestOtpResult> {
   try {
     const res = await fetch("/api/otp", {

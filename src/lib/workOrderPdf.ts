@@ -133,12 +133,14 @@ interface PdfLinkRect {
   url: string;
 }
 
-function buildPdfFromJpegCanvas(
-  jpegBytes: Uint8Array,
-  imgW: number,
-  imgH: number,
-  links: PdfLinkRect[],
-): Blob {
+interface PdfPageInput {
+  jpegBytes: Uint8Array;
+  imgW: number;
+  imgH: number;
+  links: PdfLinkRect[];
+}
+
+function buildPdfFromJpegPages(pages: PdfPageInput[]): Blob {
   const encoder = new TextEncoder();
   const chunks: Uint8Array[] = [];
   let byteLen = 0;
@@ -150,72 +152,80 @@ function buildPdfFromJpegCanvas(
   };
   const pushStr = (str: string) => pushBytes(encoder.encode(str));
 
-  // Header
   pushStr("%PDF-1.4\n");
   pushBytes(new Uint8Array([0x25, 0xe2, 0xe3, 0xcf, 0xd3, 0x0a]));
-
-  // Link annotation objects start at object ID 6
-  const annotObjIds = links.map((_, idx) => 6 + idx);
-  const annotsRefList =
-    annotObjIds.length > 0 ? `/Annots [${annotObjIds.map((id) => `${id} 0 R`).join(" ")}]` : "";
 
   const startObj = (id: number) => {
     offsets[id] = byteLen;
     pushStr(`${id} 0 obj\n`);
   };
 
-  // 1: Catalog
+  // Assign deterministic object IDs: 1 = Catalog, 2 = Pages, then per page (page, im, content, links...)
+  let nextId = 3;
+  const pageIds: {
+    pageObj: number;
+    imgObj: number;
+    contentObj: number;
+    linkObjs: number[];
+    data: PdfPageInput;
+  }[] = pages.map((pg) => {
+    const pageObj = nextId++;
+    const imgObj = nextId++;
+    const contentObj = nextId++;
+    const linkObjs = pg.links.map(() => nextId++);
+    return { pageObj, imgObj, contentObj, linkObjs, data: pg };
+  });
+
   startObj(1);
   pushStr("<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
 
-  // 2: Pages
   startObj(2);
-  pushStr("<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n");
+  pushStr(`<< /Type /Pages /Kids [${pageIds.map((p) => `${p.pageObj} 0 R`).join(" ")}] /Count ${pageIds.length} >>\nendobj\n`);
 
-  // 3: Page
-  startObj(3);
-  pushStr(
-    `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${PDF_W_PT.toFixed(2)} ${PDF_H_PT.toFixed(2)}] /Resources << /XObject << /Im0 4 0 R >> >> /Contents 5 0 R ${annotsRefList} >>\nendobj\n`,
-  );
-
-  // 4: Image XObject
-  startObj(4);
-  pushStr(
-    `<< /Type /XObject /Subtype /Image /Width ${imgW} /Height ${imgH} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${jpegBytes.length} >>\nstream\n`,
-  );
-  pushBytes(jpegBytes);
-  pushStr("\nendstream\nendobj\n");
-
-  // 5: Page Content Stream
-  const contentStream = `q\n${PDF_W_PT.toFixed(2)} 0 0 ${PDF_H_PT.toFixed(2)} 0 0 cm\n/Im0 Do\nQ\n`;
-  startObj(5);
-  pushStr(`<< /Length ${contentStream.length} >>\nstream\n${contentStream}endstream\nendobj\n`);
-
-  // 6+: Link Annotations
   const scaleX = PDF_W_PT / CANVAS_W;
   const scaleY = PDF_H_PT / CANVAS_H;
-  links.forEach((lnk, idx) => {
-    const objId = 6 + idx;
-    const x1 = (lnk.x * scaleX).toFixed(2);
-    const y2 = (PDF_H_PT - lnk.y * scaleY).toFixed(2);
-    const x2 = ((lnk.x + lnk.w) * scaleX).toFixed(2);
-    const y1 = (PDF_H_PT - (lnk.y + lnk.h) * scaleY).toFixed(2);
-    const escapedUrl = lnk.url.replace(/\\/g, "\\\\").replace(/\(/g, "\\(").replace(/\)/g, "\\)");
-    startObj(objId);
-    pushStr(
-      `<< /Type /Annot /Subtype /Link /Rect [${x1} ${y1} ${x2} ${y2}] /Border [0 0 0] /A << /Type /Action /S /URI /URI (${escapedUrl}) >> >>\nendobj\n`,
-    );
-  });
 
-  // Cross-reference table
+  for (const p of pageIds) {
+    const annotsRefList =
+      p.linkObjs.length > 0 ? `/Annots [${p.linkObjs.map((id) => `${id} 0 R`).join(" ")}]` : "";
+
+    startObj(p.pageObj);
+    pushStr(
+      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${PDF_W_PT.toFixed(2)} ${PDF_H_PT.toFixed(2)}] /Resources << /XObject << /Im0 ${p.imgObj} 0 R >> >> /Contents ${p.contentObj} 0 R ${annotsRefList} >>\nendobj\n`,
+    );
+
+    startObj(p.imgObj);
+    pushStr(
+      `<< /Type /XObject /Subtype /Image /Width ${p.data.imgW} /Height ${p.data.imgH} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${p.data.jpegBytes.length} >>\nstream\n`,
+    );
+    pushBytes(p.data.jpegBytes);
+    pushStr("\nendstream\nendobj\n");
+
+    const contentStream = `q\n${PDF_W_PT.toFixed(2)} 0 0 ${PDF_H_PT.toFixed(2)} 0 0 cm\n/Im0 Do\nQ\n`;
+    startObj(p.contentObj);
+    pushStr(`<< /Length ${contentStream.length} >>\nstream\n${contentStream}endstream\nendobj\n`);
+
+    p.data.links.forEach((lnk, idx) => {
+      const objId = p.linkObjs[idx];
+      const x1 = (lnk.x * scaleX).toFixed(2);
+      const y2 = (PDF_H_PT - lnk.y * scaleY).toFixed(2);
+      const x2 = ((lnk.x + lnk.w) * scaleX).toFixed(2);
+      const y1 = (PDF_H_PT - (lnk.y + lnk.h) * scaleY).toFixed(2);
+      const escapedUrl = lnk.url.replace(/\\/g, "\\\\").replace(/\(/g, "\\(").replace(/\)/g, "\\)");
+      startObj(objId);
+      pushStr(
+        `<< /Type /Annot /Subtype /Link /Rect [${x1} ${y1} ${x2} ${y2}] /Border [0 0 0] /A << /Type /Action /S /URI /URI (${escapedUrl}) >> >>\nendobj\n`,
+      );
+    });
+  }
+
   const xrefStart = byteLen;
-  const totalObjs = 5 + links.length + 1;
-  pushStr(`xref\n0 ${totalObjs}\n`);
+  pushStr(`xref\n0 ${nextId}\n`);
   pushStr("0000000000 65535 f \n");
-  for (let i = 1; i < totalObjs; i++) {
+  for (let i = 1; i < nextId; i++) {
     pushStr(`${String(offsets[i]).padStart(10, "0")} 00000 n \n`);
   }
-  pushStr(`trailer\n<< /Size ${totalObjs} /Root 1 0 R >>\nstartxref\n${xrefStart}\n%%EOF`);
+  pushStr(`trailer\n<< /Size ${nextId} /Root 1 0 R >>\nstartxref\n${xrefStart}\n%%EOF`);
 
   const merged = new Uint8Array(byteLen);
   let pos = 0;
@@ -224,6 +234,15 @@ function buildPdfFromJpegCanvas(
     pos += chunk.length;
   }
   return new Blob([merged], { type: "application/pdf" });
+}
+
+function buildPdfFromJpegCanvas(
+  jpegBytes: Uint8Array,
+  imgW: number,
+  imgH: number,
+  links: PdfLinkRect[],
+): Blob {
+  return buildPdfFromJpegPages([{ jpegBytes, imgW, imgH, links }]);
 }
 
 function base64DataUrlToBytes(dataUrl: string): Uint8Array {
@@ -687,4 +706,370 @@ export function buildWorkOrderPdfInputFromIssue(
     aiAnalysis: issue.aiAnalysis,
     lang,
   };
+}
+
+async function renderAuthorityAuditPages(
+  issue: MapPin,
+  lang: WorkOrderLang,
+  includePhotos: boolean,
+): Promise<{ canvas: HTMLCanvasElement; links: PdfLinkRect[] }[]> {
+  const c = getWorkOrderCopy(lang);
+  const wardNo = issue.wardNumber ?? extractWardNumber(issue.wardName ?? issue.ward);
+  const wardName = issue.assignedWard ?? issue.wardName ?? issue.ward ?? "Ward 24 • Kuvempunagar";
+  const district = issue.districtName ?? "Mysuru";
+  const mapsUrl = `https://www.google.com/maps?q=${issue.lat},${issue.lng}`;
+  const ai =
+    issue.aiAnalysis ??
+    analyzeCivicIssueWithAI({
+      image: issue.beforeImage,
+      title: issue.title,
+      description: issue.description,
+      category: issue.category,
+      severity: issue.severity,
+      rootCause: issue.rootCause,
+      districtName: district,
+      wardName,
+      landmark: issue.landmark,
+      lat: issue.lat,
+      lng: issue.lng,
+      confirmations: issue.confirmations,
+      claimedExpenseInr: issue.claimedExpenseInr,
+    });
+
+  const canvas = document.createElement("canvas");
+  canvas.width = CANVAS_W;
+  canvas.height = CANVAS_H;
+  const ctx = canvas.getContext("2d")!;
+  const links: PdfLinkRect[] = [];
+
+  // Background
+  ctx.fillStyle = "#F8FAFC";
+  ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+
+  // Header Banner
+  ctx.fillStyle = "#0F172A";
+  ctx.fillRect(0, 0, CANVAS_W, 146);
+  ctx.fillStyle = "#D97706";
+  ctx.fillRect(0, 146, CANVAS_W, 8);
+
+  ctx.fillStyle = "#FBBF24";
+  ctx.font = `800 18px ${FONT_STACK}`;
+  ctx.fillText("NAGARPULSE · AUTHORITY VERIFICATION & EXPENSE AUDIT REPORT", 52, 46);
+
+  ctx.fillStyle = "#FFFFFF";
+  ctx.font = `800 34px ${FONT_STACK}`;
+  ctx.fillText(`${issue.ticketId}  |  ${district} · Ward #${wardNo}`, 52, 92);
+
+  ctx.fillStyle = "#CBD5E1";
+  ctx.font = `600 17px ${FONT_STACK}`;
+  ctx.fillText(
+    `Officer: ${issue.assignedSubordinateName ?? issue.assignedTo ?? "Ward Officer"} (${issue.assignedSubordinateId ?? issue.assignedToId ?? "JE"})  ·  Deadline: ${issue.deadline ?? "N/A"}`,
+    52,
+    126,
+  );
+
+  // Section 1: Problem & Location + Maps link
+  let y = 178;
+  drawRoundedRect(ctx, 52, y, CANVAS_W - 104, 210, 16);
+  ctx.fillStyle = "#FFFFFF";
+  ctx.fill();
+  ctx.strokeStyle = "#CBD5E1";
+  ctx.stroke();
+
+  ctx.fillStyle = "#0F172A";
+  ctx.font = `800 22px ${FONT_STACK}`;
+  const titleLines = wrapTextLines(ctx, `${issue.title}`, CANVAS_W - 156, 2);
+  titleLines.forEach((l, i) => ctx.fillText(l, 76, y + 38 + i * 28));
+
+  ctx.fillStyle = "#334155";
+  ctx.font = `500 17px ${FONT_STACK}`;
+  const descLines = wrapTextLines(ctx, issue.description || issue.landmark, CANVAS_W - 156, 2);
+  descLines.forEach((l, i) => ctx.fillText(l, 76, y + 102 + i * 24));
+
+  ctx.fillStyle = "#0369A1";
+  ctx.font = `700 17px ${FONT_STACK}`;
+  ctx.fillText(`📍 ${issue.landmark} · ${wardName} (${issue.lat.toFixed(4)}°N, ${issue.lng.toFixed(4)}°E)`, 76, y + 162);
+
+  ctx.fillStyle = "#2563EB";
+  ctx.font = `700 16px 'JetBrains Mono', monospace`;
+  ctx.fillText(`🗺 ${c.mapsPin}: ${mapsUrl}`, 76, y + 190);
+  links.push({ x: 76, y: y + 168, w: CANVAS_W - 160, h: 32, url: mapsUrl });
+
+  // Section 2: Side-by-Side Before & After Photos
+  y = 412;
+  const halfW = (CANVAS_W - 124) / 2;
+  const beforeImg = includePhotos && issue.beforeImage ? await loadImageClean(issue.beforeImage) : null;
+  const afterImg = includePhotos && issue.afterImage ? await loadImageClean(issue.afterImage) : null;
+
+  const drawPhotoBox = (
+    boxX: number,
+    badge: string,
+    badgeBg: string,
+    imgEl: HTMLImageElement | null,
+    fallbackTxt: string,
+  ) => {
+    drawRoundedRect(ctx, boxX, y, halfW, 330, 16);
+    ctx.fillStyle = "#FFFFFF";
+    ctx.fill();
+    ctx.strokeStyle = "#CBD5E1";
+    ctx.stroke();
+
+    drawRoundedRect(ctx, boxX + 16, y + 14, 150, 30, 10);
+    ctx.fillStyle = badgeBg;
+    ctx.fill();
+    ctx.fillStyle = "#FFFFFF";
+    ctx.font = `800 15px ${FONT_STACK}`;
+    ctx.fillText(badge, boxX + 28, y + 35);
+
+    const imgX = boxX + 16;
+    const imgY = y + 54;
+    const imgW = halfW - 32;
+    const imgH = 260;
+    drawRoundedRect(ctx, imgX, imgY, imgW, imgH, 12);
+    ctx.fillStyle = "#E2E8F0";
+    ctx.fill();
+    if (imgEl) {
+      ctx.save();
+      drawRoundedRect(ctx, imgX, imgY, imgW, imgH, 12);
+      ctx.clip();
+      const ratio = Math.max(imgW / imgEl.width, imgH / imgEl.height);
+      const dw = imgEl.width * ratio;
+      const dh = imgEl.height * ratio;
+      ctx.drawImage(imgEl, imgX + (imgW - dw) / 2, imgY + (imgH - dh) / 2, dw, dh);
+      ctx.restore();
+    } else {
+      ctx.fillStyle = "#64748B";
+      ctx.font = `600 17px ${FONT_STACK}`;
+      ctx.fillText(fallbackTxt, imgX + 24, imgY + 135);
+    }
+  };
+
+  drawPhotoBox(52, "BEFORE PHOTO", "#DC2626", beforeImg, "Before photo preview unavailable");
+  drawPhotoBox(52 + halfW + 20, "AFTER PHOTO", "#059669", afterImg, "After photo preview unavailable");
+
+  // Section 3: Cost Spent vs AI Benchmark & Audit Analysis
+  y = 766;
+  drawRoundedRect(ctx, 52, y, CANVAS_W - 104, 410, 16);
+  ctx.fillStyle = "#FFFFFF";
+  ctx.fill();
+  ctx.strokeStyle = "#CBD5E1";
+  ctx.stroke();
+
+  ctx.fillStyle = "#312E81";
+  ctx.font = `800 20px ${FONT_STACK}`;
+  ctx.fillText("EXPENSE AUDIT & AI COST BENCHMARK", 78, y + 38);
+
+  const audit = ai.fundMisuseAudit;
+  const claimedAmt = issue.claimedExpenseInr ?? audit.claimedExpenseInr;
+  const cardW = (CANVAS_W - 196) / 3;
+  const cards = [
+    {
+      label: "AI Estimated Cost",
+      val: `₹${audit.baselineEstimateInr.toLocaleString("en-IN")}`,
+      bg: "#EEF2FF",
+      fg: "#312E81",
+    },
+    {
+      label: "Cost Spent (Ward Officer)",
+      val: claimedAmt ? `₹${claimedAmt.toLocaleString("en-IN")}` : "Not Claimed",
+      bg: "#F8FAFC",
+      fg: "#0F172A",
+    },
+    {
+      label: "Audit Status / Variance",
+      val: audit.variancePct !== undefined ? `${audit.variancePct >= 0 ? "+" : ""}${audit.variancePct}% (${audit.status.toUpperCase()})` : audit.status.toUpperCase(),
+      bg: audit.status === "flagged" ? "#FEE2E2" : audit.status === "watch" ? "#FEF3C7" : "#D1FAE5",
+      fg: audit.status === "flagged" ? "#991B1B" : audit.status === "watch" ? "#92400E" : "#065F46",
+    },
+  ];
+  cards.forEach((cd, idx) => {
+    const cx = 78 + idx * (cardW + 20);
+    drawRoundedRect(ctx, cx, y + 58, cardW, 96, 12);
+    ctx.fillStyle = cd.bg;
+    ctx.fill();
+    ctx.strokeStyle = "#CBD5E1";
+    ctx.stroke();
+    ctx.fillStyle = "#475569";
+    ctx.font = `700 15px ${FONT_STACK}`;
+    ctx.fillText(cd.label, cx + 16, y + 86);
+    ctx.fillStyle = cd.fg;
+    ctx.font = `800 24px ${FONT_STACK}`;
+    ctx.fillText(cd.val, cx + 16, y + 128);
+  });
+
+  ctx.fillStyle = "#0F172A";
+  ctx.font = `700 16px ${FONT_STACK}`;
+  ctx.fillText(`Bill Reference: ${issue.expenseBillNote ?? "None provided"}`, 78, y + 188);
+
+  ctx.fillStyle = "#334155";
+  ctx.font = `500 17px ${FONT_STACK}`;
+  const summaryLines = wrapTextLines(ctx, audit.summary, CANVAS_W - 156, 3);
+  summaryLines.forEach((l, i) => ctx.fillText(l, 78, y + 220 + i * 24));
+
+  const rules = audit.auditRules ?? [];
+  rules.slice(0, 4).forEach((r, idx) => {
+    const ry = y + 306 + idx * 24;
+    ctx.fillStyle = r.status === "flagged" ? "#B91C1C" : r.status === "watch" ? "#B45309" : "#047857";
+    ctx.font = `700 15px ${FONT_STACK}`;
+    ctx.fillText(`• ${r.rule}: ${r.detail}`, 78, ry);
+  });
+
+  // Section 4: Field Officer Notes & Receipts Summary
+  y = 1200;
+  drawRoundedRect(ctx, 52, y, CANVAS_W - 104, 430, 16);
+  ctx.fillStyle = "#FFFFFF";
+  ctx.fill();
+  ctx.strokeStyle = "#CBD5E1";
+  ctx.stroke();
+
+  ctx.fillStyle = "#0F172A";
+  ctx.font = `800 19px ${FONT_STACK}`;
+  ctx.fillText("FIELD COMPLETION NOTES & RECEIPTS", 78, y + 38);
+
+  ctx.fillStyle = "#334155";
+  ctx.font = `500 17px ${FONT_STACK}`;
+  const noteLines = wrapTextLines(ctx, issue.fieldNotes || "Completion notes pending.", CANVAS_W - 156, 4);
+  noteLines.forEach((l, i) => ctx.fillText(l, 78, y + 74 + i * 25));
+
+  const receipts = issue.expenseReceipts ?? [];
+  ctx.fillStyle = "#1E293B";
+  ctx.font = `700 16px ${FONT_STACK}`;
+  ctx.fillText(
+    receipts.length > 0
+      ? `Attached Expense Receipts (${receipts.length}): shown below / Page 2`
+      : "Attached Expense Receipts: No receipt photos attached",
+    78,
+    y + 196,
+  );
+
+  if (includePhotos && receipts.length > 0) {
+    const thumbW = 240;
+    const thumbH = 180;
+    for (let i = 0; i < Math.min(4, receipts.length); i++) {
+      const rec = receipts[i];
+      const rx = 78 + i * (thumbW + 18);
+      const ry = y + 216;
+      const recImg = await loadImageClean(rec.dataUrl);
+      drawRoundedRect(ctx, rx, ry, thumbW, thumbH, 10);
+      ctx.fillStyle = "#F1F5F9";
+      ctx.fill();
+      ctx.strokeStyle = "#CBD5E1";
+      ctx.stroke();
+      if (recImg) {
+        ctx.save();
+        drawRoundedRect(ctx, rx, ry, thumbW, thumbH - 28, 10);
+        ctx.clip();
+        const ratio = Math.max(thumbW / recImg.width, (thumbH - 28) / recImg.height);
+        const dw = recImg.width * ratio;
+        const dh = recImg.height * ratio;
+        ctx.drawImage(recImg, rx + (thumbW - dw) / 2, ry + (thumbH - 28 - dh) / 2, dw, dh);
+        ctx.restore();
+      }
+      ctx.fillStyle = "#334155";
+      ctx.font = `600 13px ${FONT_STACK}`;
+      const cap = wrapTextLines(ctx, rec.name || `Receipt ${i + 1}`, thumbW - 16, 1)[0] ?? `Receipt ${i + 1}`;
+      ctx.fillText(cap, rx + 8, ry + thumbH - 8);
+    }
+  }
+
+  ctx.fillStyle = "#64748B";
+  ctx.font = `600 15px ${FONT_STACK}`;
+  ctx.fillText(
+    `Generated by NagarPulse Audit Engine · ${new Date().toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })} · Ticket ${issue.ticketId}`,
+    52,
+    1692,
+  );
+
+  const pages: { canvas: HTMLCanvasElement; links: PdfLinkRect[] }[] = [{ canvas, links }];
+
+  if (includePhotos && receipts.length > 0) {
+    const p2 = document.createElement("canvas");
+    p2.width = CANVAS_W;
+    p2.height = CANVAS_H;
+    const c2 = p2.getContext("2d")!;
+    c2.fillStyle = "#F8FAFC";
+    c2.fillRect(0, 0, CANVAS_W, CANVAS_H);
+    c2.fillStyle = "#0F172A";
+    c2.fillRect(0, 0, CANVAS_W, 110);
+    c2.fillStyle = "#FFFFFF";
+    c2.font = `800 26px ${FONT_STACK}`;
+    c2.fillText(`${issue.ticketId} · ATTACHED EXPENSE RECEIPTS & BILLS`, 52, 66);
+
+    const gridW = (CANVAS_W - 124) / 2;
+    const gridH = 680;
+    for (let i = 0; i < Math.min(4, receipts.length); i++) {
+      const rec = receipts[i];
+      const col = i % 2;
+      const row = Math.floor(i / 2);
+      const gx = 52 + col * (gridW + 20);
+      const gy = 140 + row * (gridH + 24);
+      const recImg = await loadImageClean(rec.dataUrl);
+      drawRoundedRect(c2, gx, gy, gridW, gridH, 14);
+      c2.fillStyle = "#FFFFFF";
+      c2.fill();
+      c2.strokeStyle = "#CBD5E1";
+      c2.stroke();
+      c2.fillStyle = "#0F172A";
+      c2.font = `700 18px ${FONT_STACK}`;
+      c2.fillText(`Receipt #${i + 1}: ${rec.name || "Expense Bill"}`, gx + 20, gy + 36);
+      if (recImg) {
+        c2.save();
+        drawRoundedRect(c2, gx + 16, gy + 54, gridW - 32, gridH - 72, 10);
+        c2.clip();
+        const ratio = Math.min((gridW - 32) / recImg.width, (gridH - 72) / recImg.height);
+        const dw = recImg.width * ratio;
+        const dh = recImg.height * ratio;
+        c2.drawImage(recImg, gx + 16 + (gridW - 32 - dw) / 2, gy + 54 + (gridH - 72 - dh) / 2, dw, dh);
+        c2.restore();
+      }
+    }
+    pages.push({ canvas: p2, links: [] });
+  }
+
+  return pages;
+}
+
+/** Generates and downloads `AuthorityAudit_<TicketID>.pdf` with Before/After photos, Cost Audit, Maps pin & Receipts. */
+export async function downloadAuthorityAuditPdf(
+  issue: MapPin,
+  lang: WorkOrderLang = "en",
+): Promise<void> {
+  if (typeof window === "undefined" || typeof document === "undefined") return;
+
+  let pages = await renderAuthorityAuditPages(issue, lang, true);
+  const encodedPages: PdfPageInput[] = [];
+  try {
+    for (const pg of pages) {
+      const dataUrl = pg.canvas.toDataURL("image/jpeg", 0.9);
+      encodedPages.push({
+        jpegBytes: base64DataUrlToBytes(dataUrl),
+        imgW: pg.canvas.width,
+        imgH: pg.canvas.height,
+        links: pg.links,
+      });
+    }
+  } catch {
+    encodedPages.length = 0;
+    pages = await renderAuthorityAuditPages(issue, lang, false);
+    for (const pg of pages) {
+      const dataUrl = pg.canvas.toDataURL("image/jpeg", 0.9);
+      encodedPages.push({
+        jpegBytes: base64DataUrlToBytes(dataUrl),
+        imgW: pg.canvas.width,
+        imgH: pg.canvas.height,
+        links: pg.links,
+      });
+    }
+  }
+
+  const pdfBlob = buildPdfFromJpegPages(encodedPages);
+  const fileName = `AuthorityAudit_${cleanTicketFileSlug(issue.ticketId)}.pdf`;
+  const url = URL.createObjectURL(pdfBlob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = fileName;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
 }

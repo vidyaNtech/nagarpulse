@@ -11,7 +11,7 @@ import FieldExecutionCard from "@/components/subordinate/FieldExecutionCard";
 function FieldTaskInner() {
   const params = useParams<{ ticketId: string }>();
   const searchParams = useSearchParams();
-  const token = searchParams.get("token") ?? "";
+  const token = searchParams.get("d") ?? searchParams.get("token") ?? "";
   const slug = params?.ticketId ?? "";
   const { isHydrated, dispatches, activeTokens, findIssueBySlug, registerTokenIssue } = useIssues();
 
@@ -80,7 +80,7 @@ function FieldTaskInner() {
       aiBudgetInr: effectiveIssue.aiAnalysis?.estimatedTotalCostInr,
       aiPermanentFix: effectiveIssue.aiAnalysis?.permanentFixPlan,
       token,
-      magicLink: `/field-task/${encodeURIComponent(slug)}?token=${encodeURIComponent(token)}`,
+      magicLink: `/field-task/${encodeURIComponent(slug)}?d=${encodeURIComponent(token)}`,
       dispatchLang: parsedToken.lang,
       dispatchedAt: new Date(parsedToken.ts).toISOString(),
     };

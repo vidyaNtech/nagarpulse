@@ -1,5 +1,6 @@
 "use client";
 import React, { createContext, useContext, useEffect, useState, ReactNode } from "react";
+import { normalizePhone10 } from "./civicScore";
 
 export interface SessionUser {
   name: string;
@@ -20,12 +21,14 @@ export interface SessionUser {
   lat?: number;
   lng?: number;
   trustScore?: number;
+  verifiedAt?: string;
 }
 
 const SESSION_KEY = "nagarpulse_session_v1";
 
 interface SessionCtx {
   user: SessionUser | null;
+  isHydrated: boolean;
   login: (u: SessionUser) => void;
   logout: () => void;
   updateUser: (patch: Partial<SessionUser>) => void;
@@ -33,6 +36,7 @@ interface SessionCtx {
 
 const Ctx = createContext<SessionCtx>({
   user: null,
+  isHydrated: false,
   login: () => {},
   logout: () => {},
   updateUser: () => {},
@@ -40,6 +44,7 @@ const Ctx = createContext<SessionCtx>({
 
 export function SessionProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<SessionUser | null>(null);
+  const [isHydrated, setIsHydrated] = useState(false);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -53,14 +58,22 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       }
     } catch {
       // ignore storage errors
+    } finally {
+      setIsHydrated(true);
     }
   }, []);
 
   const login = (u: SessionUser) => {
-    setUser(u);
+    const cleanMobile = u.role === "citizen" ? (normalizePhone10(u.mobile) || u.mobile) : u.mobile;
+    const normalizedUser: SessionUser = {
+      ...u,
+      mobile: cleanMobile,
+      verifiedAt: u.verifiedAt ?? new Date().toISOString(),
+    };
+    setUser(normalizedUser);
     if (typeof window !== "undefined") {
       try {
-        window.sessionStorage.setItem(SESSION_KEY, JSON.stringify(u));
+        window.sessionStorage.setItem(SESSION_KEY, JSON.stringify(normalizedUser));
       } catch {
         // ignore storage errors
       }
@@ -93,7 +106,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     });
 
   return (
-    <Ctx.Provider value={{ user, login, logout, updateUser }}>
+    <Ctx.Provider value={{ user, isHydrated, login, logout, updateUser }}>
       {children}
     </Ctx.Provider>
   );
