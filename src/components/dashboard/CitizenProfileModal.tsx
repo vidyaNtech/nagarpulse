@@ -1,12 +1,14 @@
 "use client";
-import { motion } from "framer-motion";
+import { useState } from "react";
+import { motion, AnimatePresence } from "framer-motion";
 import {
-  X, Phone, MapPin, FileText, Clock, CheckCircle2, Award, LogOut, Languages,
+  X, Phone, MapPin, FileText, Clock, CheckCircle2, Award, LogOut, Languages, Pencil,
 } from "lucide-react";
 import { SessionUser } from "@/lib/session";
 import { CitizenImpactSummary } from "@/lib/civicScore";
 import { useLanguage } from "@/lib/languageStore";
 import { WORK_ORDER_LANGS } from "@/lib/workOrderI18n";
+import EditProfileModal from "@/components/EditProfileModal";
 
 interface Props {
   user: SessionUser;
@@ -28,6 +30,7 @@ export default function CitizenProfileModal({
   onLogout,
 }: Props) {
   const { lang, setLang, t, tierLabel } = useLanguage();
+  const [editOpen, setEditOpen] = useState(false);
 
   const heading =
     lang === "kn" ? "ನಾಗರಿಕ ಪ್ರೊಫೈಲ್" : lang === "hi" ? "नागरिक प्रोफ़ाइल" : "Citizen Profile";
@@ -41,6 +44,7 @@ export default function CitizenProfileModal({
     lang === "kn" ? "ಆದ್ಯತೆಯ ಭಾಷೆ" : lang === "hi" ? "पसंदीदा भाषा" : "Preferred Language";
 
   return (
+    <>
     <motion.div
       className="fixed inset-0 z-[9998] flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm"
       initial={{ opacity: 0 }}
@@ -70,14 +74,25 @@ export default function CitizenProfileModal({
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center transition-colors flex-shrink-0"
-            aria-label="Close profile"
-          >
-            <X size={16} />
-          </button>
+          <div className="flex items-center gap-2 flex-shrink-0">
+            <button
+              type="button"
+              onClick={() => setEditOpen(true)}
+              title="Edit Profile"
+              aria-label="Edit Profile"
+              className="w-8 h-8 rounded-full bg-emerald-500/20 hover:bg-emerald-500/40 flex items-center justify-center transition-colors"
+            >
+              <Pencil size={14} />
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center transition-colors"
+              aria-label="Close profile"
+            >
+              <X size={16} />
+            </button>
+          </div>
         </div>
 
         <div className="p-5 space-y-4">
@@ -157,5 +172,9 @@ export default function CitizenProfileModal({
         </div>
       </motion.div>
     </motion.div>
+    <AnimatePresence>
+      {editOpen && <EditProfileModal user={user} onClose={() => setEditOpen(false)} />}
+    </AnimatePresence>
+    </>
   );
 }

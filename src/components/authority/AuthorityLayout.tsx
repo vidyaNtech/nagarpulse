@@ -34,6 +34,7 @@ import AiAnalysisCard from "@/components/AiAnalysisCard";
 import DelayReportModal from "@/components/DelayReportModal";
 import WardHotspotIntelligence from "./WardHotspotIntelligence";
 import Governance3DAnalytics from "./Governance3DAnalytics";
+import EditProfileModal from "@/components/EditProfileModal";
 
 const LeafletMap = dynamic(() => import("@/components/dashboard/LeafletMap"), {
   ssr: false,
@@ -1104,7 +1105,7 @@ export default function AuthorityLayout() {
   const [delayTarget,  setDelayTarget]  = useState<MapPinType | null>(null);
   const [flyTarget,    setFlyTarget]    = useState<{ lat: number; lng: number; zoom: number } | null>(null);
   const [simOffset,    setSimOffset]    = useState(0);
-
+  const [authProfileOpen, setAuthProfileOpen] = useState(false);
   const authorityStamp: OfficerStamp = {
     name: user?.name ?? "Ward Supervisor",
     empId: user?.empId,
@@ -1243,10 +1244,16 @@ export default function AuthorityLayout() {
           </button>
         </div>
 
-        {/* Avatar */}
-        <div className="hidden sm:flex w-8 h-8 rounded-full bg-amber-600 items-center justify-center text-xs font-bold flex-shrink-0 ring-2 ring-amber-400/40">
+        {/* Clickable Avatar → Edit Profile */}
+        <button
+          type="button"
+          onClick={() => setAuthProfileOpen(true)}
+          title="Edit Profile"
+          aria-label="Edit Authority Profile"
+          className="hidden sm:flex w-8 h-8 rounded-full bg-amber-600 hover:bg-amber-500 items-center justify-center text-xs font-bold flex-shrink-0 ring-2 ring-amber-400/40 transition-colors cursor-pointer"
+        >
           {user?.initials ?? "AU"}
-        </div>
+        </button>
 
         <button onClick={handleLogout}
           className="flex items-center justify-center gap-1.5 min-h-[40px] sm:min-h-0 px-2.5 py-1.5 rounded-lg border border-white/20 text-white/70 hover:text-white hover:bg-white/10 transition-colors text-xs font-semibold flex-shrink-0">
@@ -1517,6 +1524,13 @@ export default function AuthorityLayout() {
               );
             }}
           />
+        )}
+      </AnimatePresence>
+
+      {/* Authority Edit Profile Modal */}
+      <AnimatePresence>
+        {authProfileOpen && user && (
+          <EditProfileModal user={user} onClose={() => setAuthProfileOpen(false)} />
         )}
       </AnimatePresence>
     </div>

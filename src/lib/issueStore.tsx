@@ -195,7 +195,7 @@ function buildDefaultWardSubordinates(): Subordinate[] {
   return result;
 }
 
-const ALL_DEFAULT_SUBORDINATES = buildDefaultWardSubordinates();
+export const ALL_DEFAULT_SUBORDINATES = buildDefaultWardSubordinates();
 
 function ensureIssueAi(iss: MapPin): MapPin {
   const wardName = iss.wardName ?? iss.ward ?? "Ward 24 • Kuvempunagar";
@@ -222,7 +222,7 @@ function ensureIssueAi(iss: MapPin): MapPin {
   };
 }
 
-const SEEDED_MOCK_ISSUES: MapPin[] = MOCK_ISSUES.map((raw) => {
+export const SEEDED_MOCK_ISSUES: MapPin[] = MOCK_ISSUES.map((raw) => {
   const iss = ensureIssueAi(raw);
   const token = SEED_TOKENS[iss.id];
   if (!token) return iss;
@@ -497,6 +497,78 @@ export function IssueProvider({ children }: { children: ReactNode }) {
     hydratedRef.current = true;
     setIsHydrated(true);
 
+    // ── Server-side cross-device sync ──────────────────────────────────────
+    const syncWithServer = async () => {
+      try {
+        const res = await fetch("/api/issues");
+        if (!res.ok) return;
+        const data = (await res.json()) as { issues: MapPin[]; wardOfficers?: Subordinate[] };
+        if (!Array.isArray(data.issues)) return;
+
+        // Merge: for each server issue, latest updatedAt wins
+        const serverMap = new Map<string, MapPin>(data.issues.map((i) => [i.id, i]));
+        const localMap  = new Map<string, MapPin>(issuesRef.current.map((i) => [i.id, i]));
+
+        // Build merged set
+        const merged: MapPin[] = [];
+        const seen = new Set<string>();
+        for (const local of issuesRef.current) {
+          const server = serverMap.get(local.id);
+          if (!server) { merged.push(local); seen.add(local.id); continue; }
+          const lt = local.updatedAt ? new Date(local.updatedAt).getTime()
+                                     : new Date(local.reportedAt).getTime();
+          const st = server.updatedAt ? new Date(server.updatedAt).getTime()
+                                      : new Date(server.reportedAt).getTime();
+          merged.push(st > lt ? server : local);
+          seen.add(local.id);
+        }
+        for (const [id, srv] of Array.from(serverMap.entries())) {
+          if (!seen.has(id) && !localMap.has(id)) {
+            merged.push(srv);
+          }
+        }
+
+        // Only update state if anything actually changed (avoid spurious re-renders)
+        const changed = merged.some((m) => {
+          const cur = localMap.get(m.id);
+          if (!cur) return true;
+          const mt = m.updatedAt ?? m.reportedAt;
+          const ct = cur.updatedAt ?? cur.reportedAt;
+          return mt !== ct;
+        }) || merged.length !== issuesRef.current.length;
+
+        if (changed) {
+          issuesRef.current = merged;
+          setIssues(merged);
+          writeJsonStorage(STORAGE_ISSUES_KEY, merged);
+        }
+
+        if (data.wardOfficers && Array.isArray(data.wardOfficers) && data.wardOfficers.length > 0) {
+          // Merge server ward officers without clobbering local additions
+          const localStaffMap = new Map(fieldStaffRef.current.map((s) => [s.wardId, s]));
+          let staffChanged = false;
+          for (const srv of data.wardOfficers) {
+            if (!localStaffMap.has(srv.wardId)) {
+              localStaffMap.set(srv.wardId, srv);
+              staffChanged = true;
+            }
+          }
+          if (staffChanged) {
+            const mergedStaff = Array.from(localStaffMap.values());
+            fieldStaffRef.current = mergedStaff;
+            setFieldStaff(mergedStaff);
+          }
+        }
+      } catch {
+        // Network error — keep local state
+      }
+    };
+
+    void syncWithServer();
+    const pollInterval = setInterval(() => { void syncWithServer(); }, 4000);
+    const onWindowFocus = () => { void syncWithServer(); };
+    window.addEventListener("focus", onWindowFocus);
+
     // Cross-tab real-time sync whenever another tab updates localStorage
     const onStorage = (e: StorageEvent) => {
       if (!e.newValue) return;
@@ -538,14 +610,14 @@ export function IssueProvider({ children }: { children: ReactNode }) {
       }
     };
     const onVisibility = () => {
-      if (document.visibilityState === "visible") syncFromStorage();
+      if (document.visibilityState === "visible") { syncFromStorage(); void syncWithServer(); }
     };
     window.addEventListener("storage", onStorage);
-    window.addEventListener("focus", syncFromStorage);
     document.addEventListener("visibilitychange", onVisibility);
     return () => {
+      clearInterval(pollInterval);
+      window.removeEventListener("focus", onWindowFocus);
       window.removeEventListener("storage", onStorage);
-      window.removeEventListener("focus", syncFromStorage);
       document.removeEventListener("visibilitychange", onVisibility);
     };
   }, []);
@@ -779,6 +851,12 @@ export function IssueProvider({ children }: { children: ReactNode }) {
     issuesRef.current = nextIssues;
     setIssues(nextIssues);
     writeJsonStorage(STORAGE_ISSUES_KEY, nextIssues);
+    // Sync to server so other devices see it immediately
+    void fetch("/api/issues", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(normalized),
+    }).catch(() => {/* non-fatal */});
     setLastSubmittedIssueId(normalized.id);
     const reporterMobile = normalized.reporterPhone ?? normalized.reportedByMobile;
     if (reporterMobile) {
@@ -1035,6 +1113,16 @@ export function IssueProvider({ children }: { children: ReactNode }) {
     writeJsonStorage(STORAGE_ACTIVE_TOKENS_KEY, nextTokens);
 
     setLatestDispatch(record);
+
+    // Sync assignment to server
+    const assignedIssue = nextIssues.find((i) => i.id === id);
+    if (assignedIssue) {
+      void fetch("/api/issues", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(assignedIssue),
+      }).catch(() => {/* non-fatal */});
+    }
 
     notify(target, "assigned", sub.name);
     return record;

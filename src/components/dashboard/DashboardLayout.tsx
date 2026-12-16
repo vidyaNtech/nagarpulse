@@ -72,6 +72,7 @@ export default function DashboardLayout() {
   const [drawerOpen, setDrawerOpen]      = useState(false);
   const [profileOpen, setProfileOpen]    = useState(false);
   const [hypeToast, setHypeToast]        = useState<string | null>(null);
+  const [scopeFilter, setScopeFilter]    = useState<"ward" | "district" | "all">("ward");
   const [filters, setFilters]            = useState<MapFilters>(() => ({
     ...DEFAULT_FILTERS,
     districtId: user?.districtId || "mysuru",
@@ -128,6 +129,29 @@ export default function DashboardLayout() {
   );
 
   const activeHighlightId = selectedIssueId ?? lastSubmittedIssueId;
+
+  // ── Scope filter (My Ward / My District / All Karnataka) ──────────────────
+  const scopedIssues = useMemo(() => {
+    if (scopeFilter === "ward") {
+      return filteredIssues.filter(
+        (i) => i.districtId === user?.districtId && (i.wardId === user?.wardId || i.wardName === user?.wardName),
+      );
+    }
+    if (scopeFilter === "district") {
+      return filteredIssues.filter((i) => i.districtId === user?.districtId);
+    }
+    return filteredIssues; // "all"
+  }, [filteredIssues, scopeFilter, user?.districtId, user?.wardId, user?.wardName]);
+
+  const wardCount     = useMemo(
+    () => filteredIssues.filter((i) => i.districtId === user?.districtId && (i.wardId === user?.wardId || i.wardName === user?.wardName)).length,
+    [filteredIssues, user?.districtId, user?.wardId, user?.wardName],
+  );
+  const districtCount = useMemo(
+    () => filteredIssues.filter((i) => i.districtId === user?.districtId).length,
+    [filteredIssues, user?.districtId],
+  );
+  const allCount = filteredIssues.length;
 
   const handleAdvance  = useCallback((ms: number) => setSimOffset((p) => p + ms), []);
   const handleResetSim = useCallback(() => setSimOffset(0), []);
@@ -340,6 +364,26 @@ export default function DashboardLayout() {
         {/* Map pane */}
         <div className={`${mobileView === "map" ? "flex" : "hidden"} lg:flex flex-col flex-1 relative min-w-0 min-h-0 overflow-hidden`}>
           <div className="flex-shrink-0 z-10 bg-white/95 backdrop-blur-sm border-b border-slate-200/80 shadow-sm px-3 py-2">
+            {/* Geographic Scope Filter */}
+            <div className="flex gap-1 mb-2">
+              {([
+                { key: "ward",     label: `My Ward`,     count: wardCount     },
+                { key: "district", label: `My District`, count: districtCount },
+                { key: "all",      label: `All Karnataka`, count: allCount    },
+              ] as const).map(({ key, label, count }) => (
+                <button
+                  key={key}
+                  onClick={() => setScopeFilter(key)}
+                  className={`flex-1 py-1.5 px-2 rounded-lg text-xs font-semibold transition-all border ${
+                    scopeFilter === key
+                      ? "bg-emerald-600 text-white border-emerald-600 shadow-sm"
+                      : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"
+                  }`}
+                >
+                  {label} <span className={`ml-0.5 ${scopeFilter === key ? "text-emerald-100" : "text-slate-400"}`}>({count})</span>
+                </button>
+              ))}
+            </div>
             <MapFilterBar
               filters={filters}
               onFiltersChange={setFilters}
@@ -352,7 +396,7 @@ export default function DashboardLayout() {
           </div>
           <div className="flex-1 relative min-h-0">
             <LeafletMap
-              issues={filteredIssues}
+              issues={scopedIssues}
               preFiltered
               filters={filters}
               flyTarget={flyTarget}
@@ -396,7 +440,7 @@ export default function DashboardLayout() {
           <RightPanel
             issues={displayIssues}
             cityIssuesCount={cityIssues.length}
-            filteredIssues={filteredIssues}
+            filteredIssues={scopedIssues}
             selectedIssueId={activeHighlightId}
             civicScore={civicScore}
             impactSummary={impactSummary}

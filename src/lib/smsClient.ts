@@ -17,6 +17,7 @@ export interface RequestOtpResult {
   fallbackUsed?: boolean;
   simulated: boolean;
   challengeToken?: string;
+  quota_exhausted?: boolean;
   error?: string;
 }
 

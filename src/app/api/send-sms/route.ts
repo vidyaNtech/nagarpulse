@@ -41,13 +41,15 @@ export async function POST(req: NextRequest) {
 
     const result = await sendServerSms(rawTo, message);
     if (!result.ok) {
+      // Return 200 with quota_exhausted flag so the client can bypass OTP gracefully
       return NextResponse.json(
         {
           ok: false,
           success: false,
+          quota_exhausted: true,
           error: result.error ?? "Both TextBee and Fast2SMS gateways failed to deliver SMS.",
         },
-        { status: 502 },
+        { status: 200 },
       );
     }
 

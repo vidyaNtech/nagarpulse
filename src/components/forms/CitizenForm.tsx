@@ -154,6 +154,8 @@ export default function CitizenForm({ lang }: Props) {
   const [loginSuccess,     setLoginSuccess]     = useState(false);
   const [showLoginPw,      setShowLoginPw]      = useState(false);
   const [resetSuccessBanner, setResetSuccessBanner] = useState("");
+  // OTP bypass when SMS quota is exhausted
+  const [loginSmsUnavailable, setLoginSmsUnavailable] = useState(false);
 
   // ── Forgot Password state ────────────────────────────────────────────────
   const [forgotMobile,       setForgotMobile]       = useState("");
@@ -168,6 +170,7 @@ export default function CitizenForm({ lang }: Props) {
   const [forgotError,        setForgotError]        = useState("");
   const [forgotLoading,      setForgotLoading]      = useState(false);
   const [forgotSuccess,      setForgotSuccess]      = useState(false);
+  const [forgotSmsUnavailable, setForgotSmsUnavailable] = useState(false);
 
   // ── Register state ───────────────────────────────────────────────────────
   const [regName,         setRegName]         = useState("");
@@ -190,6 +193,7 @@ export default function CitizenForm({ lang }: Props) {
   const [regError,        setRegError]        = useState("");
   const [regLoading,      setRegLoading]      = useState(false);
   const [regSuccess,      setRegSuccess]      = useState(false);
+  const [regSmsUnavailable, setRegSmsUnavailable] = useState(false);
 
   const startCountdown = (setter: React.Dispatch<React.SetStateAction<number>>) => {
     setter(30);
@@ -198,6 +202,7 @@ export default function CitizenForm({ lang }: Props) {
 
   const handleSendRegOtp = async () => {
     setRegError("");
+    setRegSmsUnavailable(false);
     if (regMobile.length !== 10) {
       setRegError("Enter a valid 10-digit mobile number first.");
       return;
@@ -205,6 +210,11 @@ export default function CitizenForm({ lang }: Props) {
     setRegSendingOtp(true);
     const res = await requestOtpViaApi(regMobile, "citizen_register");
     setRegSendingOtp(false);
+    if (res.quota_exhausted) {
+      setRegSmsUnavailable(true);
+      setRegOtpVerified(true); // bypass OTP
+      return;
+    }
     if (!res.ok || !res.challengeToken) {
       setRegError(res.error ?? "Failed to dispatch registration OTP.");
       return;
@@ -219,6 +229,7 @@ export default function CitizenForm({ lang }: Props) {
   const handleSendLoginOtp = async () => {
     setLoginError("");
     setResetSuccessBanner("");
+    setLoginSmsUnavailable(false);
     if (loginMobile.length !== 10) {
       setLoginError("Enter a valid 10-digit mobile number first.");
       return;
@@ -242,6 +253,11 @@ export default function CitizenForm({ lang }: Props) {
     setLoginSendingOtp(true);
     const res = await requestOtpViaApi(account.mobile, "citizen_login");
     setLoginSendingOtp(false);
+    if (res.quota_exhausted) {
+      setLoginSmsUnavailable(true);
+      setLoginOtpVerified(true); // bypass
+      return;
+    }
     if (!res.ok || !res.challengeToken) {
       setLoginError(res.error ?? "Could not send OTP to registered mobile.");
       return;
@@ -257,6 +273,7 @@ export default function CitizenForm({ lang }: Props) {
   // ── Forgot Password handlers ─────────────────────────────────────────────
   const handleSendForgotOtp = async () => {
     setForgotError("");
+    setForgotSmsUnavailable(false);
     if (forgotMobile.length !== 10) {
       setForgotError("Enter your registered 10-digit mobile number first.");
       return;
@@ -269,6 +286,11 @@ export default function CitizenForm({ lang }: Props) {
     setForgotSendingOtp(true);
     const res = await requestOtpViaApi(exists.mobile, "password_reset");
     setForgotSendingOtp(false);
+    if (res.quota_exhausted) {
+      setForgotSmsUnavailable(true);
+      setForgotOtpVerified(true); // bypass
+      return;
+    }
     if (!res.ok || !res.challengeToken) {
       setForgotError(res.error ?? "Could not send reset OTP via SMS.");
       return;
@@ -287,7 +309,7 @@ export default function CitizenForm({ lang }: Props) {
       setForgotError("Enter a valid 10-digit registered mobile number.");
       return;
     }
-    if (!forgotOtpVerified) {
+    if (!forgotOtpVerified && !forgotSmsUnavailable) {
       setForgotError("Verify your registered mobile via SMS OTP first.");
       return;
     }
@@ -532,7 +554,12 @@ export default function CitizenForm({ lang }: Props) {
             {/* OTP verification step */}
             <div className="space-y-2 w-full max-w-full">
               <label className="block text-xs font-semibold text-slate-600 uppercase tracking-wide">{t.mobileOtpVerification}</label>
-              {!loginOtpSent ? (
+              {loginSmsUnavailable ? (
+                <div className="bg-amber-50 border border-amber-300 rounded-xl p-3 space-y-2">
+                  <p className="text-xs font-semibold text-amber-800">📵 SMS unavailable right now. You can continue without OTP verification.</p>
+                  <p className="text-xs text-amber-700 opacity-80">Your credentials were verified. Click Sign In to continue.</p>
+                </div>
+              ) : !loginOtpSent ? (
                 <button type="button" onClick={handleSendLoginOtp}
                   disabled={loginMobile.length !== 10 || !loginPassword || loginSendingOtp}
                   className="w-full flex items-center justify-center gap-2 py-2.5 bg-slate-50 border border-slate-200 text-slate-700 rounded-xl text-sm font-semibold hover:bg-slate-100 transition-colors disabled:opacity-40 disabled:cursor-not-allowed">

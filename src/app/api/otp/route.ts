@@ -83,13 +83,15 @@ export async function POST(req: NextRequest) {
 
       const smsRes = await sendServerSms(phone, message);
       if (!smsRes.ok) {
+        // Return 200 with quota_exhausted so client can offer bypass
         return NextResponse.json(
           {
             ok: false,
             success: false,
+            quota_exhausted: true,
             error: smsRes.error ?? "Failed to dispatch OTP via TextBee or Fast2SMS.",
           },
-          { status: 502 },
+          { status: 200 },
         );
       }
 
