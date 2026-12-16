@@ -24,6 +24,7 @@ export interface DispatchTokenPayload {
   deadline: string;
   instructions?: string;
   lang?: "en" | "kn" | "hi";
+  issuedAt: string;
   ts: number;
 }
 
@@ -59,14 +60,19 @@ function base64UrlToUtf8(b64url: string): string | null {
 }
 
 /** Creates a deterministic, self-verifying URL-safe Base64 token that works across tabs, incognito & devices. */
-export function createDispatchToken(payload: Omit<DispatchTokenPayload, "v" | "ts"> & { ts?: number }): string {
+export function createDispatchToken(
+  payload: Omit<DispatchTokenPayload, "v" | "ts" | "issuedAt"> & { ts?: number; issuedAt?: string },
+): string {
+  const ts = payload.ts ?? Date.now();
+  const issuedAt = payload.issuedAt ?? new Date(ts).toISOString();
   const full: DispatchTokenPayload = {
     v: 1,
-    ts: payload.ts ?? Date.now(),
     ...payload,
+    issuedAt,
+    ts,
   };
   const encoded = utf8ToBase64Url(JSON.stringify(full));
-  return encoded ? `np_${encoded}` : `np_${Date.now().toString(36)}`;
+  return encoded ? `np_${encoded}` : `np_${ts.toString(36)}`;
 }
 
 /** Decodes & validates a self-contained `np_...` dispatch token against an optional URL ticket slug. */
@@ -83,7 +89,19 @@ export function parseDispatchToken(
 
   try {
     const parsed = JSON.parse(json) as Partial<DispatchTokenPayload>;
-    if (!parsed || typeof parsed.ticketId !== "string" || !parsed.ward) return null;
+    if (
+      !parsed ||
+      typeof parsed.ticketId !== "string" ||
+      !parsed.ticketId.trim() ||
+      typeof parsed.ward !== "string" ||
+      !parsed.ward.trim() ||
+      typeof parsed.subordinateName !== "string" ||
+      !parsed.subordinateName.trim() ||
+      typeof parsed.subordinatePhone !== "string" ||
+      !parsed.subordinatePhone.trim()
+    ) {
+      return null;
+    }
 
     if (expectedTicketSlug) {
       const cleanParam = decodeURIComponent(expectedTicketSlug).replace(/^#/, "").trim().toLowerCase();
@@ -93,10 +111,23 @@ export function parseDispatchToken(
       }
     }
 
-    // Expire tokens only after 90 days
-    if (typeof parsed.ts === "number" && Date.now() - parsed.ts > 90 * 86_400_000) {
+    const parsedTs =
+      typeof parsed.ts === "number" && Number.isFinite(parsed.ts)
+        ? parsed.ts
+        : typeof parsed.issuedAt === "string"
+        ? new Date(parsed.issuedAt).getTime()
+        : NaN;
+    if (!Number.isFinite(parsedTs)) return null;
+
+    // Reject expired tokens (> 90 days old) or bogus far-future timestamps (> 1 day ahead)
+    if (Date.now() - parsedTs > 90 * 86_400_000 || parsedTs - Date.now() > 86_400_000) {
       return null;
     }
+
+    const issuedAt =
+      typeof parsed.issuedAt === "string" && parsed.issuedAt.trim()
+        ? parsed.issuedAt
+        : new Date(parsedTs).toISOString();
 
     return {
       v: 1,
@@ -113,15 +144,16 @@ export function parseDispatchToken(
       landmark: parsed.landmark || parsed.ward,
       lat: typeof parsed.lat === "number" ? parsed.lat : 12.3098,
       lng: typeof parsed.lng === "number" ? parsed.lng : 76.6553,
-      subordinateName: parsed.subordinateName || "Ward Engineer",
+      subordinateName: parsed.subordinateName,
       subordinateEmpId: parsed.subordinateEmpId || "WARD-JE",
-      subordinatePhone: parsed.subordinatePhone || "7337760591",
+      subordinatePhone: parsed.subordinatePhone,
       authorityName: parsed.authorityName,
       authorityEmpId: parsed.authorityEmpId,
-      deadline: parsed.deadline || new Date(Date.now() + 3 * 86_400_000).toISOString().slice(0, 10),
+      deadline: parsed.deadline || new Date(parsedTs + 3 * 86_400_000).toISOString().slice(0, 10),
       instructions: parsed.instructions,
       lang: parsed.lang,
-      ts: parsed.ts ?? Date.now(),
+      issuedAt,
+      ts: parsedTs,
     };
   } catch {
     return null;
@@ -142,7 +174,7 @@ export function buildIssueFromTokenPayload(p: DispatchTokenPayload): MapPin {
     status: "assigned",
     confirmations: 1,
     reportedBy: "Citizen Reporter",
-    reportedAt: new Date(p.ts).toISOString(),
+    reportedAt: p.issuedAt,
     description: p.instructions || `${p.title} at ${p.landmark} (${p.ward}, ${p.district}).`,
     x: 400,
     y: 300,
@@ -163,6 +195,6 @@ export function buildIssueFromTokenPayload(p: DispatchTokenPayload): MapPin {
     deadline: p.deadline,
     dispatchToken: createDispatchToken(p),
     dispatchNotes: p.instructions,
-    dispatchedAt: new Date(p.ts).toISOString(),
+    dispatchedAt: p.issuedAt,
   };
 }

@@ -8,6 +8,8 @@ import { useRouter } from "next/navigation";
 import { MapPin as MapPinType } from "@/lib/mockData";
 import { CATEGORY_CONFIG, STATUS_CONFIG, SEVERITY_CONFIG } from "@/lib/categoryConfig";
 import { getSlaInfo } from "@/lib/slaUtils";
+import { useLanguage } from "@/lib/languageStore";
+import LanguageSwitcher from "@/components/LanguageSwitcher";
 import SlaCountdown from "@/components/SlaCountdown";
 import GeoVerifyBadge from "@/components/GeoVerifyBadge";
 import TimeDemoBar from "@/components/TimeDemoBar";
@@ -224,6 +226,7 @@ function TaskCard({ issue, officerStamp, onFocus, simOffset = 0 }: {
   issue: MapPinType; officerStamp: OfficerStamp; onFocus: (i: MapPinType) => void; simOffset?: number;
 }) {
   const { acknowledgeIssue } = useIssues();
+  const { t, catLabel, sevLabel, statusLabel } = useLanguage();
   const [proofOpen, setProofOpen] = useState(false);
   const [expanded,  setExpanded]  = useState(false);
   const [acking,    setAcking]    = useState(false);
@@ -266,13 +269,13 @@ function TaskCard({ issue, officerStamp, onFocus, simOffset = 0 }: {
           <div className="flex items-start justify-between gap-2 mb-3">
             <div className="flex gap-1.5 flex-wrap">
               <span className="px-2.5 py-0.5 rounded-full text-xs font-bold" style={{ color: catCfg.color, background: catCfg.bg }}>
-                {catCfg.label}
+                {catLabel(issue.category)}
               </span>
               <span className="px-2.5 py-0.5 rounded-full text-xs font-bold" style={{ color: sevCfg.color, background: sevCfg.bg }}>
-                {sevCfg.label}
+                {sevLabel(issue.severity)}
               </span>
               <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold" style={{ color: statCfg.color, background: statCfg.bg }}>
-                {statCfg.label}
+                {statusLabel(issue.status)}
               </span>
             </div>
             <button onClick={() => setExpanded(v => !v)}
@@ -308,33 +311,33 @@ function TaskCard({ issue, officerStamp, onFocus, simOffset = 0 }: {
           <div className="flex gap-2">
             <button onClick={() => onFocus(issue)}
               className="flex items-center gap-1.5 px-3.5 py-2.5 bg-slate-100 text-slate-700 rounded-xl text-sm font-semibold hover:bg-slate-200 transition-colors">
-              <MapIcon size={15} /> Map
+              <MapIcon size={15} /> {t.mapBtn}
             </button>
 
             {isAssigned && (
               <button onClick={handleAck} disabled={acking}
                 className="flex-1 flex items-center justify-center gap-2 py-2.5 bg-blue-600 text-white rounded-xl text-sm font-bold hover:bg-blue-700 disabled:opacity-60 transition-colors shadow-sm">
                 {acking ? <Loader2 size={15} className="animate-spin" /> : <Play size={15} />}
-                {acking ? "Starting…" : "Start Work"}
+                {acking ? t.startingBtn : t.startWorkBtn}
               </button>
             )}
 
             {(isWIP || isReopened) && (
               <button onClick={() => setProofOpen(true)}
                 className="flex-1 flex items-center justify-center gap-2 py-2.5 bg-emerald-600 text-white rounded-xl text-sm font-bold hover:bg-emerald-700 transition-colors shadow-sm">
-                <Upload size={15} /> Submit Proof
+                <Upload size={15} /> {t.submitProofBtn}
               </button>
             )}
 
             {issue.status === "proof_uploaded" && (
               <div className="flex-1 flex items-center justify-center gap-2 py-2.5 bg-cyan-50 border border-cyan-300 text-cyan-700 rounded-xl text-sm font-semibold">
-                <CheckCircle2 size={15} /> Awaiting Review
+                <CheckCircle2 size={15} /> {t.awaitingReview}
               </div>
             )}
 
             {issue.status === "resolved" && (
               <div className="flex-1 flex items-center justify-center gap-2 py-2.5 bg-emerald-50 border border-emerald-300 text-emerald-700 rounded-xl text-sm font-semibold">
-                <CheckCircle2 size={15} /> Resolved ✓
+                <CheckCircle2 size={15} /> {statusLabel("resolved")}
               </div>
             )}
           </div>
@@ -385,7 +388,15 @@ function TaskCard({ issue, officerStamp, onFocus, simOffset = 0 }: {
 export default function SubordinateLayout() {
   const { user, logout } = useSession();
   const { issues } = useIssues();
+  const { t } = useLanguage();
   const router = useRouter();
+
+  const TAB_CFG_LOCAL: { key: TabKey; label: string; activeCls: string }[] = [
+    { key: "assigned",    label: t.assignedTab,    activeCls: "bg-violet-600 text-white" },
+    { key: "in_progress", label: t.inProgressTab,  activeCls: "bg-blue-600 text-white" },
+    { key: "reopened",    label: t.reopenedTab,    activeCls: "bg-orange-500 text-white" },
+    { key: "done",        label: t.doneTab,        activeCls: "bg-emerald-600 text-white" },
+  ];
 
   const [tab,       setTab]       = useState<TabKey>("assigned");
   const [view,      setView]      = useState<"tasks" | "map">("tasks");
@@ -473,15 +484,18 @@ export default function SubordinateLayout() {
 
         <div className="flex-1" />
 
+        {/* Global Language Switcher */}
+        <LanguageSwitcher dark />
+
         {/* View toggle */}
         <div className="flex items-center gap-1 bg-black/20 rounded-xl p-1">
           <button onClick={() => setView("tasks")}
             className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${view === "tasks" ? "bg-white/20 text-white" : "text-blue-200 hover:text-white"}`}>
-            <ClipboardList size={13} /> Tasks
+            <ClipboardList size={13} /> {t.tasksTab}
           </button>
           <button onClick={() => setView("map")}
             className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${view === "map" ? "bg-white/20 text-white" : "text-blue-200 hover:text-white"}`}>
-            <MapIcon size={13} /> Map
+            <MapIcon size={13} /> {t.mapBtn}
           </button>
         </div>
 
@@ -492,7 +506,7 @@ export default function SubordinateLayout() {
 
         <button onClick={handleLogout}
           className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-white/20 text-white/70 hover:text-white hover:bg-white/10 transition-colors text-xs font-semibold flex-shrink-0">
-          <LogOut size={14} /><span className="hidden sm:block">Logout</span>
+          <LogOut size={14} /><span className="hidden sm:block">{t.logout}</span>
         </button>
       </header>
 
@@ -504,29 +518,29 @@ export default function SubordinateLayout() {
         <div className="flex flex-col flex-1 overflow-hidden">
           {/* Stats strip */}
           <div className="flex-shrink-0 grid grid-cols-4 gap-0 bg-white border-b border-slate-200">
-            {TAB_CFG.map(t => (
-              <div key={t.key} className="flex flex-col items-center justify-center py-3 border-r border-slate-100 last:border-r-0">
+            {TAB_CFG_LOCAL.map(tCfg => (
+              <div key={tCfg.key} className="flex flex-col items-center justify-center py-3 border-r border-slate-100 last:border-r-0">
                 <span className={`text-xl font-black tabular-nums ${
-                  t.key === "reopened" && counts[t.key] > 0 ? "text-orange-600" :
-                  t.key === "assigned" && counts[t.key] > 0 ? "text-violet-600" : "text-slate-700"
-                }`}>{counts[t.key]}</span>
-                <span className="text-[10px] font-semibold text-slate-400 uppercase tracking-wide mt-0.5 text-center leading-tight px-1">{t.label.replace("⚠ ", "")}</span>
+                  tCfg.key === "reopened" && counts[tCfg.key] > 0 ? "text-orange-600" :
+                  tCfg.key === "assigned" && counts[tCfg.key] > 0 ? "text-violet-600" : "text-slate-700"
+                }`}>{counts[tCfg.key]}</span>
+                <span className="text-[10px] font-semibold text-slate-400 uppercase tracking-wide mt-0.5 text-center leading-tight px-1">{tCfg.label.replace("⚠ ", "")}</span>
               </div>
             ))}
           </div>
 
           {/* Tab bar */}
           <div className="flex-shrink-0 flex gap-1.5 px-3 py-2 bg-white border-b border-slate-200 overflow-x-auto">
-            {TAB_CFG.map(t => (
-              <button key={t.key} onClick={() => setTab(t.key)}
+            {TAB_CFG_LOCAL.map(tCfg => (
+              <button key={tCfg.key} onClick={() => setTab(tCfg.key)}
                 className={`flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-bold transition-colors whitespace-nowrap ${
-                  tab === t.key ? t.activeCls : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                  tab === tCfg.key ? tCfg.activeCls : "bg-slate-100 text-slate-600 hover:bg-slate-200"
                 }`}>
-                {t.label}
-                {counts[t.key] > 0 && (
+                {tCfg.label}
+                {counts[tCfg.key] > 0 && (
                   <span className={`w-5 h-5 rounded-full text-[10px] font-black flex items-center justify-center tabular-nums ${
-                    tab === t.key ? "bg-white/25" : "bg-slate-300 text-slate-700"
-                  }`}>{counts[t.key] > 9 ? "9+" : counts[t.key]}</span>
+                    tab === tCfg.key ? "bg-white/25" : "bg-slate-300 text-slate-700"
+                  }`}>{counts[tCfg.key] > 9 ? "9+" : counts[tCfg.key]}</span>
                 )}
               </button>
             ))}
@@ -568,11 +582,11 @@ export default function SubordinateLayout() {
         <div className="flex flex-col flex-1 overflow-hidden">
           <div className="flex-shrink-0 bg-blue-50 border-b border-blue-200 px-4 py-2.5 flex items-center justify-between">
             <p className="text-xs font-semibold text-blue-900">
-              My Assigned Issues — <span className="font-black tabular-nums">{myIssues.length}</span> total
+              {t.myAssignedIssues} — <span className="font-black tabular-nums">{myIssues.length}</span>
             </p>
             <button onClick={() => setView("tasks")}
               className="flex items-center gap-1 text-xs text-blue-700 font-semibold hover:text-blue-900 transition-colors">
-              <ArrowLeft size={12} /> Back to Tasks
+              <ArrowLeft size={12} /> {t.backToTasks}
             </button>
           </div>
           <div className="flex-1 min-h-0">

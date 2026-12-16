@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import "./globals.css";
+import { LanguageProvider } from "@/lib/languageStore";
 import { SessionProvider } from "@/lib/session";
 import { IssueProvider } from "@/lib/issueStore";
 import { NotificationProvider } from "@/lib/notificationStore";
@@ -14,14 +15,16 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   return (
     <html lang="en">
       <body>
-        <SessionProvider>
-          <NotificationProvider>
-            <IssueProvider>
-              {children}
-              <NagaraPulseAssistant />
-            </IssueProvider>
-          </NotificationProvider>
-        </SessionProvider>
+        <LanguageProvider>
+          <SessionProvider>
+            <NotificationProvider>
+              <IssueProvider>
+                {children}
+                <NagaraPulseAssistant />
+              </IssueProvider>
+            </NotificationProvider>
+          </SessionProvider>
+        </LanguageProvider>
       </body>
     </html>
   );

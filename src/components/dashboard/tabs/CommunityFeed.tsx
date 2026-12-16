@@ -11,6 +11,7 @@ import { STATUS_CONFIG, CATEGORY_CONFIG, SEVERITY_CONFIG } from "@/lib/categoryC
 import { MapFilters, isFilterDirty, clearIssueFiltersKeepingCity } from "@/lib/issueFilters";
 import { useIssues } from "@/lib/issueStore";
 import { useSession } from "@/lib/session";
+import { useLanguage } from "@/lib/languageStore";
 import { isIssueOwnedByUser } from "@/lib/civicScore";
 import SlaCountdown from "@/components/SlaCountdown";
 
@@ -71,6 +72,7 @@ export default function CommunityFeed({
   onPinFocus,
 }: Props) {
   const { user } = useSession();
+  const { t, catLabel, statusLabel, sevLabel, prioLabel } = useLanguage();
   const { lastSubmittedIssueId, getUserConfirmedIds } = useIssues();
   const currentUserPhone = user?.mobile;
   const currentUserId = user?.mobile ? `cit_${user.mobile}` : undefined;
@@ -115,23 +117,23 @@ export default function CommunityFeed({
     <div className="p-3 space-y-3">
       <div className="flex items-center justify-between">
         <p className="text-xs font-semibold text-slate-500 uppercase tracking-wide">
-          Ward Active Issues
+          {t.activeIssues}
         </p>
         <span className="text-xs bg-emerald-50 text-emerald-700 font-semibold px-2 py-0.5 rounded-full border border-emerald-200 tabular-nums">
-          {sorted.length} / {overallCount} reports
+          {sorted.length} / {overallCount} {t.reports}
         </span>
       </div>
 
       {sorted.length === 0 && (
         <div className="text-center py-8 space-y-3">
-          <p className="text-sm text-slate-400">No issues match the current filters.</p>
+          <p className="text-sm text-slate-400">{t.noIssuesFound}</p>
           {isDirty && (
             <button
               type="button"
               onClick={() => onFiltersChange(clearIssueFiltersKeepingCity(filters))}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-600 text-xs font-semibold rounded-lg transition-colors"
             >
-              <RotateCcw size={12} /> Reset Filters
+              <RotateCcw size={12} /> {t.resetFilters}
             </button>
           )}
         </div>
@@ -175,24 +177,24 @@ export default function CommunityFeed({
                   style={{ color: catCfg.color, background: catCfg.bg }}
                 >
                   <CategoryIconEl cat={issue.category} />
-                  {catCfg.label}
+                  {catLabel(issue.category)}
                 </span>
                 <span
                   className="px-2 py-0.5 rounded-full text-xs font-bold"
                   style={{ color: severityCfg.color, background: severityCfg.bg }}
                 >
-                  {severityCfg.label}
+                  {sevLabel(issue.severity)}
                 </span>
                 {/* Priority escalation badge */}
                 {priorityBadge.label && (
                   <span className={`flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-xs font-bold border ${priorityBadge.cls}`}>
-                    <Flame size={9} /> {priorityBadge.label}
+                    <Flame size={9} /> {prioLabel(issue.priority ?? "normal")}
                   </span>
                 )}
                 {/* Reopened badge */}
                 {isReopened && (
                   <span className="px-1.5 py-0.5 rounded-full text-xs font-bold bg-orange-100 text-orange-700 border border-orange-300">
-                    ↩ Reopened
+                    ↩ {statusLabel("reopened")}
                   </span>
                 )}
               </div>
@@ -223,7 +225,7 @@ export default function CommunityFeed({
                   className="px-2 py-0.5 rounded-full text-xs font-semibold"
                   style={{ color: statusCfg.color, background: statusCfg.bg }}
                 >
-                  {statusCfg.label}
+                  {statusLabel(issue.status)}
                 </span>
               </div>
               <div className="flex items-center gap-1.5">
@@ -238,7 +240,7 @@ export default function CommunityFeed({
                       ? "bg-emerald-600 border-emerald-600 text-white"
                       : "bg-slate-50 border-slate-200 text-slate-500 hover:bg-emerald-50 hover:text-emerald-600 hover:border-emerald-200"
                   }`}
-                  title="Show on map"
+                  title={t.showOnMap}
                 >
                   <MapPinIcon size={12} />
                 </button>
@@ -252,11 +254,11 @@ export default function CommunityFeed({
                     }}
                     className="flex items-center gap-1 px-2.5 py-1 bg-emerald-50 border border-emerald-200 text-emerald-700 rounded-lg text-xs font-semibold hover:bg-emerald-100 transition-colors"
                   >
-                    <Eye size={11} /> {isOwn && issue.status === "pending_approval" ? "Verify & Close" : "View Proof"}
+                    <Eye size={11} /> {isOwn && issue.status === "pending_approval" ? t.verifyAndClose : t.viewProof}
                   </button>
                 ) : isOwn ? (
                   <span className="px-2 py-1 rounded-lg bg-slate-100 text-slate-500 text-[11px] font-semibold">
-                    Your Report · {issue.confirmations} 👍
+                    {t.yourReport} · {issue.confirmations} 👍
                   </span>
                 ) : (
                   <button
@@ -271,7 +273,7 @@ export default function CommunityFeed({
                   >
                     <ThumbsUp size={11} className={hasConfirmed ? "fill-emerald-500 text-emerald-500" : ""} />
                     <span className="tabular-nums">
-                      {hasConfirmed ? "Confirmed" : "+1"}
+                      {hasConfirmed ? t.confirmed : "+1"}
                     </span>
                     {/* Confirmation heat badge */}
                     <span

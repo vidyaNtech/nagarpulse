@@ -22,10 +22,14 @@ import {
   LogOut, Map as MapIcon, LayoutList, AlertTriangle, Clock, CheckCircle2,
   Users, X, Loader2, RefreshCw, ThumbsUp, ChevronLeft, ChevronRight,
   Shield, ArrowLeft, TrendingUp, TrendingDown, Flame, Zap, Smartphone, ExternalLink, Bell,
-  Sparkles, Send, ShieldAlert, Languages, BarChart3,
+  Sparkles, Send, ShieldAlert, Languages, BarChart3, FileDown, Copy, Check,
 } from "lucide-react";
 import { analyzeCivicIssueWithAI, extractWardNumber } from "@/lib/aiAnalyzer";
 import { WORK_ORDER_LANGS, WorkOrderLang } from "@/lib/workOrderI18n";
+import { useLanguage } from "@/lib/languageStore";
+import LanguageSwitcher from "@/components/LanguageSwitcher";
+import { buildWhatsAppSendUrl, sanitizeWhatsAppPhone91 } from "@/lib/whatsappDispatch";
+import { buildWorkOrderPdfInputFromIssue, downloadWorkOrderPdf } from "@/lib/workOrderPdf";
 import AiAnalysisCard from "@/components/AiAnalysisCard";
 import Governance3DAnalytics from "./Governance3DAnalytics";
 
@@ -105,6 +109,7 @@ function AssignDrawer({
     updateDispatchDelivery,
     refreshAiAnalysis,
   } = useIssues();
+  const { lang, t, catLabel, sevLabel, prioLabel } = useLanguage();
 
   const issueWard = issue.wardName ?? issue.ward ?? authorityWardName;
   const issueDistrict = issue.districtName ?? "Mysuru";
@@ -138,12 +143,84 @@ function AssignDrawer({
   const [instructions, setInstructions] = useState(
     issue.dispatchNotes ?? liveAi.permanentFixPlan,
   );
-  const [woLang, setWoLang] = useState<WorkOrderLang>("en");
+  const [woLang, setWoLang] = useState<WorkOrderLang>(lang);
   const [launchWhatsApp, setLaunchWhatsApp] = useState(true);
+  const [autoDownloadPdf, setAutoDownloadPdf] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [downloadingPdf, setDownloadingPdf] = useState(false);
+  const [copiedMsg, setCopiedMsg] = useState(false);
 
   const catCfg = CATEGORY_CONFIG[issue.category];
   const sevCfg = SEVERITY_CONFIG[issue.severity];
+
+  const previewSlug = issue.ticketId.replace(/^#/, "").trim();
+  const previewMagicLink = issue.dispatchLink ?? `/field-task/${encodeURIComponent(previewSlug)}`;
+  const previewOrigin = typeof window !== "undefined" ? window.location.origin : "";
+  const previewDispatchMsg = buildDispatchMessage(
+    {
+      ticketId: issue.ticketId,
+      title: issue.title,
+      category: issue.category,
+      districtName: issueDistrict,
+      wardNumber: wardNo,
+      wardName: issueWard,
+      landmark: issue.landmark,
+      lat: issue.lat,
+      lng: issue.lng,
+      deadline,
+      priority,
+      instructions,
+      aiWorkers: liveAi.workforce.totalWorkers,
+      aiMaterialsText: liveAi.materials.map((m) => `${m.name} (${m.quantity})`).join(", "),
+      aiBudgetInr: liveAi.estimatedTotalCostInr,
+      aiPermanentFix: liveAi.permanentFixPlan,
+      dispatchLang: woLang,
+    },
+    `${previewOrigin}${previewMagicLink}`,
+    woLang,
+  );
+
+  const handleDownloadPdfPreview = async (magicLinkOverride?: string) => {
+    setDownloadingPdf(true);
+    try {
+      await downloadWorkOrderPdf({
+        ticketId: issue.ticketId,
+        title: issue.title,
+        description: issue.description,
+        category: issue.category,
+        priority,
+        districtName: issueDistrict,
+        wardNumber: wardNo,
+        wardName: issueWard,
+        landmark: issue.landmark,
+        lat: issue.lat,
+        lng: issue.lng,
+        deadline,
+        beforeImage: issue.beforeImage,
+        subordinateName: designatedSub?.name ?? issue.assignedTo ?? "Ward Subordinate",
+        subordinateEmpId: designatedSub?.empId ?? issue.assignedToId,
+        subordinateMobile: designatedSub?.mobile ?? issue.assignedToMobile,
+        authorityName: authorityStamp.name,
+        authorityEmpId: authorityStamp.empId,
+        instructions,
+        magicLink: magicLinkOverride ?? previewMagicLink,
+        aiAnalysis: liveAi,
+        lang: woLang,
+      });
+    } finally {
+      setDownloadingPdf(false);
+    }
+  };
+
+  const handleCopyFallback = async () => {
+    try {
+      await navigator.clipboard.writeText(previewDispatchMsg);
+      setCopiedMsg(true);
+      setTimeout(() => setCopiedMsg(false), 2500);
+    } catch {
+      // ignore clipboard errors
+    }
+  };
 
   const handleAssign = async () => {
     if (!designatedSub) return;
@@ -161,12 +238,15 @@ function AssignDrawer({
       const origin = typeof window !== "undefined" ? window.location.origin : "";
       const fullLink = `${origin}${record.magicLink}`;
       const dispatchMessage = buildDispatchMessage(record, fullLink, woLang);
-      const digits10 = designatedSub.mobile.replace(/\D/g, "").slice(-10);
-      const waUrl = `https://wa.me/91${digits10}?text=${encodeURIComponent(dispatchMessage)}`;
+      const waUrl = buildWhatsAppSendUrl(designatedSub.mobile, dispatchMessage);
 
-      // Open WhatsApp synchronously inside click handler when opted in so browser doesn't block popup
+      // Open WhatsApp unsaved-number Click-to-Chat synchronously inside click handler
       if (launchWhatsApp && typeof window !== "undefined") {
         window.open(waUrl, "_blank", "noopener,noreferrer");
+      }
+
+      if (autoDownloadPdf) {
+        void handleDownloadPdfPreview(record.magicLink);
       }
 
       const smsRes = await sendSmsViaApi(designatedSub.mobile, dispatchMessage);
@@ -177,9 +257,9 @@ function AssignDrawer({
   };
 
   const PRIORITY_OPTS: { key: IssuePriority; label: string; color: string; bg: string; icon: React.ReactNode }[] = [
-    { key: "normal",       label: "Normal",       color: "#64748b", bg: "#f1f5f9", icon: null },
-    { key: "urgent",       label: "Urgent",       color: "#d97706", bg: "#fef3c7", icon: <TrendingUp size={12} /> },
-    { key: "critical_sla", label: "Critical SLA", color: "#dc2626", bg: "#fee2e2", icon: <Flame size={12} /> },
+    { key: "normal",       label: prioLabel("normal"),       color: "#64748b", bg: "#f1f5f9", icon: null },
+    { key: "urgent",       label: prioLabel("urgent"),       color: "#d97706", bg: "#fef3c7", icon: <TrendingUp size={12} /> },
+    { key: "critical_sla", label: prioLabel("critical_sla"), color: "#dc2626", bg: "#fee2e2", icon: <Flame size={12} /> },
   ];
 
   return (
@@ -193,9 +273,9 @@ function AssignDrawer({
         {/* Header */}
         <div className="flex items-center gap-3 px-5 py-4 bg-gradient-to-r from-amber-700 to-amber-800 text-white flex-shrink-0">
           <div className="flex-1 min-w-0">
-            <p className="font-bold text-base">Verify &amp; Auto-Dispatch to Ward</p>
+            <p className="font-bold text-base">{t.verifyAutoDispatchTitle}</p>
             <p className="text-xs text-amber-200 mt-0.5 font-mono">
-              {issue.ticketId} · {issueDistrict} · Ward #{wardNo}
+              {issue.ticketId} · {issueDistrict} · #{wardNo}
             </p>
           </div>
           <button onClick={onClose} className="w-9 h-9 rounded-xl bg-white/10 flex items-center justify-center hover:bg-white/20 transition-colors flex-shrink-0">
@@ -207,8 +287,8 @@ function AssignDrawer({
           {/* Issue summary card */}
           <div className="bg-slate-50 rounded-2xl p-4 border border-slate-200 space-y-2">
             <div className="flex gap-2 flex-wrap">
-              <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold" style={{ color: catCfg.color, background: catCfg.bg }}>{catCfg.label}</span>
-              <span className="px-2.5 py-0.5 rounded-full text-xs font-bold" style={{ color: sevCfg.color, background: sevCfg.bg }}>{sevCfg.label}</span>
+              <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold" style={{ color: catCfg.color, background: catCfg.bg }}>{catLabel(issue.category)}</span>
+              <span className="px-2.5 py-0.5 rounded-full text-xs font-bold" style={{ color: sevCfg.color, background: sevCfg.bg }}>{sevLabel(issue.severity)}</span>
               <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-slate-900 text-white">
                 Ward #{wardNo}
               </span>
@@ -219,10 +299,10 @@ function AssignDrawer({
 
           {/* Translate Work Order Language Switcher */}
           <div className="flex items-center justify-between gap-2 bg-indigo-50 border border-indigo-200 rounded-xl px-3.5 py-2.5 flex-wrap">
-            <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-indigo-950">
-              <Languages size={14} className="text-indigo-600" />
-              Translate Work Order:
-            </span>
+              <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-indigo-950">
+                <Languages size={14} className="text-indigo-600" />
+                {woLang === "kn" ? "ಕಾರ್ಯ ಆದೇಶ ಅನುವಾದ:" : woLang === "hi" ? "कार्य आदेश अनुवाद:" : "Translate Work Order:"}
+              </span>
             <div className="flex gap-1">
               {WORK_ORDER_LANGS.map((l) => (
                 <button
@@ -253,14 +333,14 @@ function AssignDrawer({
           <div className="space-y-2">
             <div className="flex items-center justify-between gap-2">
               <label className="text-xs font-bold text-slate-500 uppercase tracking-wider">
-                Designated Ward #{wardNo} Subordinate (Auto-Matched)
+                {t.designatedSubordinateLabel} (#{wardNo})
               </label>
               <button
                 type="button"
                 onClick={() => { onClose(); onOpenStaffManager(); }}
                 className="text-xs font-bold text-amber-700 hover:text-amber-900 underline"
               >
-                Edit Ward Officer →
+                {t.editWardOfficer}
               </button>
             </div>
 
@@ -308,7 +388,7 @@ function AssignDrawer({
 
           {/* Priority */}
           <div>
-            <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-2">Priority Level</label>
+            <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-2">{t.priorityLevelLabel}</label>
             <div className="grid grid-cols-3 gap-2">
               {PRIORITY_OPTS.map((opt) => (
                 <button key={opt.key} type="button" onClick={() => setPriority(opt.key)}
@@ -325,7 +405,7 @@ function AssignDrawer({
 
           {/* Deadline */}
           <div>
-            <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1.5">Target SLA Deadline</label>
+            <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1.5">{t.targetSlaDeadline}</label>
             <input type="date" value={deadline} onChange={e => setDeadline(e.target.value)}
               className="w-full px-3.5 py-2.5 bg-white border-2 border-slate-200 rounded-xl text-sm focus:outline-none focus:border-amber-400 transition-colors" />
           </div>
@@ -333,7 +413,7 @@ function AssignDrawer({
           {/* Instructions */}
           <div>
             <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1.5">
-              Permanent-Fix Work Instructions (Sent via SMS &amp; WhatsApp)
+              {t.permanentFixInstructionsLabel}
             </label>
             <textarea
               value={instructions}
@@ -343,27 +423,62 @@ function AssignDrawer({
             />
           </div>
 
-          <label className="flex items-center gap-2 text-xs font-semibold text-slate-700 bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={launchWhatsApp}
-              onChange={(e) => setLaunchWhatsApp(e.target.checked)}
-              className="rounded accent-emerald-600"
-            />
-            <Send size={12} className="text-emerald-600" />
-            Also open WhatsApp Work Order (`wa.me/91{designatedSub?.mobile ?? ""}`) immediately on dispatch
-          </label>
+          {/* Work-Order PDF + WhatsApp Unsaved Number + Copy Fallback */}
+          <div className="space-y-2 bg-slate-50 border border-slate-200 rounded-2xl p-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => handleDownloadPdfPreview()}
+                disabled={downloadingPdf}
+                className="flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white text-xs font-bold transition-colors shadow-sm"
+              >
+                <FileDown size={13} /> 📄 {t.downloadWorkOrderPdf}
+              </button>
+              <button
+                type="button"
+                onClick={handleCopyFallback}
+                className="flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 text-xs font-bold transition-colors"
+              >
+                {copiedMsg ? <Check size={13} className="text-emerald-600" /> : <Copy size={13} />}
+                {copiedMsg ? t.copiedFeedback : t.copyMessageLink}
+              </button>
+            </div>
+
+            <label className="flex items-center gap-2 text-xs font-semibold text-slate-700 bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={launchWhatsApp}
+                onChange={(e) => setLaunchWhatsApp(e.target.checked)}
+                className="rounded accent-emerald-600"
+              />
+              <Send size={12} className="text-emerald-600 flex-shrink-0" />
+              <span>
+                {t.openWhatsAppDispatchCheck} ({sanitizeWhatsAppPhone91(designatedSub?.mobile) ?? "91..."})
+              </span>
+            </label>
+
+            <label className="flex items-center gap-2 text-xs font-semibold text-indigo-800 bg-indigo-50 border border-indigo-200 rounded-xl px-3 py-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={autoDownloadPdf}
+                onChange={(e) => setAutoDownloadPdf(e.target.checked)}
+                className="rounded accent-indigo-600"
+              />
+              <FileDown size={12} className="text-indigo-600 flex-shrink-0" />
+              <span>📄 {t.downloadWorkOrderPdf} (WorkOrder_{previewSlug}.pdf)</span>
+            </label>
+          </div>
         </div>
 
         <div className="p-4 border-t border-slate-200 flex gap-3 flex-shrink-0">
           <button onClick={onClose} className="px-4 py-3 bg-slate-100 text-slate-700 rounded-xl text-sm font-semibold hover:bg-slate-200 transition-colors">
-            Cancel
+            {t.cancel}
           </button>
           <button onClick={handleAssign} disabled={!designatedSub || saving}
             className="flex-1 flex items-center justify-center gap-2 py-3 bg-amber-600 text-white rounded-xl text-sm font-bold hover:bg-amber-700 disabled:opacity-40 disabled:cursor-not-allowed transition-colors shadow-sm">
             {saving
-              ? <><Loader2 size={15} className="animate-spin" /> Dispatching SMS &amp; WhatsApp…</>
-              : <><Zap size={15} /> Verify &amp; Assign to Ward Subordinate</>}
+              ? <><Loader2 size={15} className="animate-spin" /> {t.dispatchingWait}</>
+              : <><Zap size={15} /> {t.verifyAssignDispatchBtn}</>}
           </button>
         </div>
       </motion.div>
@@ -376,6 +491,7 @@ function ProofReview({ issue, onClose, authorityStamp }: {
   issue: MapPinType; onClose: () => void; authorityStamp: OfficerStamp;
 }) {
   const { approveProof, rejectProof, refreshAiAnalysis, issues } = useIssues();
+  const { lang, t, catLabel, sevLabel } = useLanguage();
   const [rejectNote, setRejectNote] = useState("");
   const [showReject, setShowReject] = useState(false);
   const [acting, setActing]         = useState(false);
@@ -433,8 +549,8 @@ function ProofReview({ issue, onClose, authorityStamp }: {
         <div className="flex items-start justify-between p-5 pb-4 border-b border-slate-100">
           <div>
             <div className="flex items-center gap-2 flex-wrap mb-1.5">
-              <span className="px-2.5 py-0.5 rounded-full text-xs font-bold" style={{ color: catCfg.color, background: catCfg.bg }}>{catCfg.label}</span>
-              <span className="px-2.5 py-0.5 rounded-full text-xs font-bold" style={{ color: sevCfg.color, background: sevCfg.bg }}>{sevCfg.label}</span>
+              <span className="px-2.5 py-0.5 rounded-full text-xs font-bold" style={{ color: catCfg.color, background: catCfg.bg }}>{catLabel(liveIssue.category)}</span>
+              <span className="px-2.5 py-0.5 rounded-full text-xs font-bold" style={{ color: sevCfg.color, background: sevCfg.bg }}>{sevLabel(liveIssue.severity)}</span>
             </div>
             <h3 className="font-bold text-slate-900 text-base leading-snug">{issue.title}</h3>
             <p className="text-xs text-slate-400 mt-0.5 font-mono">{issue.ticketId}</p>
@@ -467,11 +583,11 @@ function ProofReview({ issue, onClose, authorityStamp }: {
           {/* Field notes */}
           {liveIssue.fieldNotes && (
             <div className="bg-blue-50 border border-blue-200 rounded-xl px-4 py-3">
-              <p className="text-xs font-bold text-blue-800 mb-1 uppercase tracking-wide">Field Officer Notes</p>
+              <p className="text-xs font-bold text-blue-800 mb-1 uppercase tracking-wide">{t.officerFieldNotes}</p>
               <p className="text-sm text-blue-700 leading-relaxed">{liveIssue.fieldNotes}</p>
               {liveIssue.claimedExpenseInr && (
                 <p className="text-xs font-mono font-bold text-blue-900 mt-1.5">
-                  Claimed Expense: ₹{liveIssue.claimedExpenseInr.toLocaleString("en-IN")}
+                  {lang === "kn" ? "ಕ್ಲೈಮ್ ಮಾಡಿದ ವೆಚ್ಚ:" : lang === "hi" ? "दावा किया गया खर्च:" : "Claimed Expense:"} ₹{liveIssue.claimedExpenseInr.toLocaleString("en-IN")}
                   {liveIssue.expenseBillNote ? ` (${liveIssue.expenseBillNote})` : ""}
                 </p>
               )}
@@ -504,36 +620,36 @@ function ProofReview({ issue, onClose, authorityStamp }: {
                 className="flex flex-col items-center gap-1.5 py-3.5 px-2 bg-emerald-600 text-white rounded-xl font-semibold hover:bg-emerald-700 disabled:opacity-60 transition-colors shadow-sm">
                 {acting ? <Loader2 size={20} className="animate-spin" /> : <ThumbsUp size={20} />}
                 <div className="text-center">
-                  <p className="text-sm font-bold leading-tight">Authority Verify &amp; Finish</p>
-                  <p className="text-[11px] text-emerald-100 mt-0.5">Notify Citizen for Final Close</p>
+                  <p className="text-sm font-bold leading-tight">{t.authorityVerifyFinish}</p>
+                  <p className="text-[11px] text-emerald-100 mt-0.5">{t.notifyCitizenFinalClose}</p>
                 </div>
               </button>
               <button onClick={() => setShowReject(true)}
                 className="flex flex-col items-center gap-1.5 py-3.5 px-2 bg-white border-2 border-red-300 text-red-700 rounded-xl font-semibold hover:bg-red-50 transition-colors">
                 <RefreshCw size={20} />
                 <div className="text-center">
-                  <p className="text-sm font-bold leading-tight">Reject &amp; Send Back to Ward</p>
-                  <p className="text-[11px] text-red-400 mt-0.5">Reopen for Rework</p>
+                  <p className="text-sm font-bold leading-tight">{t.rejectSendBack}</p>
+                  <p className="text-[11px] text-red-400 mt-0.5">{t.reopenForRework}</p>
                 </div>
               </button>
             </div>
           ) : (
             <div className="space-y-3 pt-1">
               <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider">
-                Rejection Reason <span className="text-red-500">*</span>
+                {t.rejectionReason} <span className="text-red-500">*</span>
               </label>
               <textarea value={rejectNote} onChange={e => setRejectNote(e.target.value)} rows={4}
-                placeholder="Describe what needs to be corrected and why the submitted proof is insufficient…"
+                placeholder={t.descriptionPlaceholder}
                 className="w-full px-4 py-3 bg-white border-2 border-slate-200 rounded-xl text-sm placeholder-slate-400 focus:outline-none focus:border-red-400 resize-none transition-colors" />
               <div className="flex gap-2">
                 <button onClick={() => setShowReject(false)}
                   className="flex-1 py-3 bg-slate-100 text-slate-700 rounded-xl text-sm font-semibold hover:bg-slate-200 transition-colors">
-                  ← Back
+                  ← {t.back}
                 </button>
                 <button onClick={handleReject} disabled={acting || !rejectNote.trim()}
                   className="flex-1 flex items-center justify-center gap-2 py-3 bg-red-600 text-white rounded-xl text-sm font-bold hover:bg-red-700 disabled:opacity-40 transition-colors">
                   {acting ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />}
-                  Reject & Send Back
+                  {t.rejectSendBack}
                 </button>
               </div>
             </div>
@@ -561,6 +677,8 @@ function IssueRow({ issue, onAssign, onReview, onFocus, simOffset = 0, inJurisdi
   inJurisdiction?: boolean;
 }) {
   const [showAudit, setShowAudit] = useState(false);
+  const [copiedRow, setCopiedRow] = useState(false);
+  const { lang, t, catLabel, sevLabel, statusLabel } = useLanguage();
   const catCfg  = CATEGORY_CONFIG[issue.category];
   const sevCfg  = SEVERITY_CONFIG[issue.severity];
   const statCfg = STATUS_CONFIG[issue.status];
@@ -573,6 +691,35 @@ function IssueRow({ issue, onAssign, onReview, onFocus, simOffset = 0, inJurisdi
   const wardNo = issue.wardNumber ?? extractWardNumber(issue.wardName ?? issue.ward);
   const ai = issue.aiAnalysis;
   const auditFlag = ai?.fundMisuseAudit?.status === "flagged";
+
+  const fullDispatchLink = issue.dispatchLink
+    ? `${typeof window !== "undefined" ? window.location.origin : ""}${issue.dispatchLink}`
+    : "";
+  const dispatchMsgText = issue.dispatchLink
+    ? buildDispatchMessage(
+        {
+          ticketId: issue.ticketId,
+          title: issue.title,
+          category: issue.category,
+          districtName: issue.districtName ?? "Mysuru",
+          wardNumber: wardNo,
+          wardName: issue.wardName ?? "Ward 24 • Kuvempunagar",
+          landmark: issue.landmark,
+          lat: issue.lat,
+          lng: issue.lng,
+          deadline: issue.deadline ?? "",
+          priority: issue.priority ?? "normal",
+          instructions: issue.dispatchNotes,
+          aiWorkers: issue.aiAnalysis?.workforce.totalWorkers,
+          aiMaterialsText: issue.aiAnalysis?.materials.map((m) => `${m.name} (${m.quantity})`).join(", "),
+          aiBudgetInr: issue.aiAnalysis?.estimatedTotalCostInr,
+          aiPermanentFix: issue.aiAnalysis?.permanentFixPlan,
+          aiAnalysis: issue.aiAnalysis,
+        },
+        fullDispatchLink,
+        lang,
+      )
+    : "";
 
   return (
     <div className={`bg-white rounded-xl overflow-hidden border border-slate-200 hover:border-slate-300 hover:shadow-md transition-all ${priorityAccent(issue)}`}>
@@ -591,13 +738,13 @@ function IssueRow({ issue, onAssign, onReview, onFocus, simOffset = 0, inJurisdi
         <div className="flex items-start justify-between gap-2 mb-2.5">
           <div className="flex gap-1.5 flex-wrap">
             <span className="px-2 py-0.5 rounded-full text-xs font-bold" style={{ color: catCfg.color, background: catCfg.bg }}>
-              {catCfg.label}
+              {catLabel(issue.category)}
             </span>
             <span className="px-2 py-0.5 rounded-full text-xs font-bold" style={{ color: sevCfg.color, background: sevCfg.bg }}>
-              {sevCfg.label}
+              {sevLabel(issue.severity)}
             </span>
             <span className="px-2 py-0.5 rounded-full text-xs font-semibold" style={{ color: statCfg.color, background: statCfg.bg }}>
-              {statCfg.label}
+              {statusLabel(issue.status)}
             </span>
           </div>
           <SlaCountdown issue={issue} simOffset={simOffset} compact />
@@ -618,7 +765,7 @@ function IssueRow({ issue, onAssign, onReview, onFocus, simOffset = 0, inJurisdi
             </span>
             {auditFlag && (
               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-red-50 border border-red-300 text-red-700 font-bold">
-                <ShieldAlert size={11} /> Fund Misuse Flagged (+{ai.fundMisuseAudit.variancePct}%)
+                <ShieldAlert size={11} /> {t.aiFundMisuseAudit} (+{ai.fundMisuseAudit.variancePct}%)
               </span>
             )}
           </div>
@@ -650,43 +797,43 @@ function IssueRow({ issue, onAssign, onReview, onFocus, simOffset = 0, inJurisdi
         <div className="flex flex-wrap gap-2 items-center">
           <button onClick={() => onFocus(issue)}
             className="flex items-center gap-1 px-3 py-1.5 bg-slate-100 text-slate-600 rounded-lg text-xs font-semibold hover:bg-slate-200 transition-colors">
-            <MapIcon size={12} /> Map
+            <MapIcon size={12} /> {t.mapBtn}
           </button>
           {inJurisdiction ? (
             <>
               {needsAssign && (
                 <button onClick={() => onAssign(issue)}
                   className="flex items-center gap-1.5 px-3 py-1.5 bg-amber-600 text-white rounded-lg text-xs font-bold hover:bg-amber-700 transition-colors shadow-sm">
-                  <Users size={12} /> Verify &amp; Assign (Ward #{wardNo})
+                  <Users size={12} /> {t.verifyAndAssign} (#{wardNo})
                 </button>
               )}
               {needsReview && (
                 <button onClick={() => onReview(issue)}
                   className="flex items-center gap-1.5 px-3 py-1.5 bg-blue-600 text-white rounded-lg text-xs font-bold hover:bg-blue-700 transition-colors shadow-sm">
-                  <CheckCircle2 size={12} /> Stage 2: Verify Work
+                  <CheckCircle2 size={12} /> {t.stage2VerifyWork}
                 </button>
               )}
               {awaitingCitizen && (
                 <span className="px-2.5 py-1 rounded-lg bg-violet-50 border border-violet-200 text-[11px] font-bold text-violet-700">
-                  ⏳ Stage 2 Verified · Pending Citizen Confirm
+                  {t.stage2VerifiedPendingCitizen}
                 </span>
               )}
               {canReassign && (
                 <button onClick={() => onAssign(issue)}
                   className="flex items-center gap-1 px-3 py-1.5 bg-slate-600 text-white rounded-lg text-xs font-semibold hover:bg-slate-700 transition-colors">
-                  <RefreshCw size={12} /> Reassign
+                  <RefreshCw size={12} /> {t.reassignBtn}
                 </button>
               )}
               {isReopened && (
                 <button onClick={() => onAssign(issue)}
                   className="flex items-center gap-1 px-3 py-1.5 bg-orange-600 text-white rounded-lg text-xs font-bold hover:bg-orange-700 transition-colors shadow-sm">
-                  <RefreshCw size={12} /> Redispatch
+                  <RefreshCw size={12} /> {t.redispatchBtn}
                 </button>
               )}
             </>
           ) : (
             <span className="px-2.5 py-1 rounded-lg bg-slate-100 border border-slate-200 text-[11px] font-semibold text-slate-500">
-              🔒 Out of Jurisdiction ({issue.wardName ?? "Other Ward"})
+              {t.outOfJurisdiction} ({issue.wardName ?? ""})
             </span>
           )}
 
@@ -696,51 +843,54 @@ function IssueRow({ issue, onAssign, onReview, onFocus, simOffset = 0, inJurisdi
               onClick={() => setShowAudit((v) => !v)}
               className="ml-auto px-2.5 py-1 rounded-lg bg-slate-50 border border-slate-200 text-[11px] font-semibold text-slate-600 hover:bg-slate-100 transition-colors"
             >
-              Audit Trail ({historyList.length}) {showAudit ? "▲" : "▼"}
+              {t.auditTrail} ({historyList.length}) {showAudit ? "▲" : "▼"}
             </button>
           )}
           {issue.dispatchLink && (
             <>
+              <button
+                type="button"
+                onClick={() => void downloadWorkOrderPdf(buildWorkOrderPdfInputFromIssue(issue, lang))}
+                className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-50 border border-indigo-200 text-[11px] font-bold text-indigo-700 hover:bg-indigo-100 transition-colors"
+                title={t.downloadWorkOrderPdf}
+              >
+                <FileDown size={11} /> 📄 PDF
+              </button>
               <Link
                 href={issue.dispatchLink}
                 className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-50 border border-blue-200 text-[11px] font-bold text-blue-700 hover:bg-blue-100 transition-colors"
-                title="Preview Subordinate Mobile Magic-Link Task Card"
+                title={t.previewFieldTask}
               >
-                <Smartphone size={11} /> Preview Field Task <ExternalLink size={10} />
+                <Smartphone size={11} /> {t.previewFieldTask} <ExternalLink size={10} />
               </Link>
               {issue.assignedToMobile && (
                 <a
-                  href={`https://wa.me/91${issue.assignedToMobile.replace(/\D/g, "").slice(-10)}?text=${encodeURIComponent(
-                    buildDispatchMessage(
-                      {
-                        ticketId: issue.ticketId,
-                        title: issue.title,
-                        category: issue.category,
-                        districtName: issue.districtName ?? "Mysuru",
-                        wardNumber: wardNo,
-                        wardName: issue.wardName ?? "Ward 24 • Kuvempunagar",
-                        landmark: issue.landmark,
-                        lat: issue.lat,
-                        lng: issue.lng,
-                        deadline: issue.deadline ?? "",
-                        priority: issue.priority ?? "normal",
-                        instructions: issue.dispatchNotes,
-                        aiWorkers: issue.aiAnalysis?.workforce.totalWorkers,
-                        aiMaterialsText: issue.aiAnalysis?.materials.map((m) => `${m.name} (${m.quantity})`).join(", "),
-                        aiBudgetInr: issue.aiAnalysis?.estimatedTotalCostInr,
-                        aiPermanentFix: issue.aiAnalysis?.permanentFixPlan,
-                      },
-                      `${typeof window !== "undefined" ? window.location.origin : ""}${issue.dispatchLink}`,
-                    ),
-                  )}`}
+                  href={buildWhatsAppSendUrl(issue.assignedToMobile, dispatchMsgText)}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-[11px] font-bold text-emerald-700 hover:bg-emerald-100 transition-colors"
-                  title="Send Task Link via WhatsApp"
+                  title={t.sendViaWhatsApp}
                 >
                   WhatsApp <ExternalLink size={10} />
                 </a>
               )}
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    await navigator.clipboard.writeText(dispatchMsgText);
+                    setCopiedRow(true);
+                    setTimeout(() => setCopiedRow(false), 2000);
+                  } catch {
+                    // ignore
+                  }
+                }}
+                className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-50 border border-slate-200 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 transition-colors"
+                title={t.copyMessageLink}
+              >
+                {copiedRow ? <Check size={10} className="text-emerald-600" /> : <Copy size={10} />}
+                {copiedRow ? t.copiedFeedback : t.copyMessageLink}
+              </button>
             </>
           )}
         </div>
@@ -750,13 +900,13 @@ function IssueRow({ issue, onAssign, onReview, onFocus, simOffset = 0, inJurisdi
           <div className="mt-2.5 flex flex-wrap gap-2 text-[11px] text-slate-600 bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5">
             {issue.assignedBy && (
               <span>
-                Dispatched by <strong>{issue.assignedBy}</strong>
+                {t.dispatchedBy} <strong>{issue.assignedBy}</strong>
                 {issue.assignedById && <span className="font-mono text-slate-500"> [{issue.assignedById}]</span>}
               </span>
             )}
             {issue.resolvedBy && (
               <span>
-                · Approved &amp; Closed by <strong>{issue.resolvedBy}</strong>
+                · {t.approvedClosedBy} <strong>{issue.resolvedBy}</strong>
                 {issue.resolvedById && <span className="font-mono text-emerald-700"> [{issue.resolvedById}]</span>}
               </span>
             )}
@@ -794,6 +944,7 @@ export default function AuthorityLayout() {
   const { user, logout } = useSession();
   const { issues, fieldStaff, getStaffActiveCount, latestDispatch, clearLatestDispatch } = useIssues();
   const { forCitizen, markRead } = useNotifications();
+  const { t } = useLanguage();
   const router = useRouter();
   const authorityNotifs = forCitizen("authority").filter((n) => !n.read);
 
@@ -845,10 +996,10 @@ export default function AuthorityLayout() {
 
   type KpiKey = "submitted" | "at_risk" | "proof_uploaded" | "resolved";
   const KPIs: { label: string; count: number; key: KpiKey; color: string; activeCls: string; icon: React.ReactNode; suffix?: string }[] = [
-    { label: "Unassigned",    count: unassigned,     key: "submitted",      color: "#dc2626", activeCls: "bg-red-50 border-red-400 text-red-700",     icon: <AlertTriangle size={16} className="text-red-500" /> },
-    { label: "SLA At-Risk",   count: atRisk,         key: "at_risk",        color: "#d97706", activeCls: "bg-amber-50 border-amber-400 text-amber-700",icon: <Clock size={16} className="text-amber-500" /> },
-    { label: "Stage 2 Verify",count: pendingReview,  key: "proof_uploaded", color: "#2563eb", activeCls: "bg-blue-50 border-blue-400 text-blue-700",   icon: <CheckCircle2 size={16} className="text-blue-500" /> },
-    { label: "Closed %",      count: resolutionRate, key: "resolved",       color: "#059669", activeCls: "bg-emerald-50 border-emerald-400 text-emerald-700", icon: <TrendingUp size={16} className="text-emerald-500" />, suffix: "%" },
+    { label: t.kpiUnassigned,    count: unassigned,     key: "submitted",      color: "#dc2626", activeCls: "bg-red-50 border-red-400 text-red-700",     icon: <AlertTriangle size={16} className="text-red-500" /> },
+    { label: t.kpiSlaAtRisk,     count: atRisk,         key: "at_risk",        color: "#d97706", activeCls: "bg-amber-50 border-amber-400 text-amber-700",icon: <Clock size={16} className="text-amber-500" /> },
+    { label: t.kpiStage2Verify,  count: pendingReview,  key: "proof_uploaded", color: "#2563eb", activeCls: "bg-blue-50 border-blue-400 text-blue-700",   icon: <CheckCircle2 size={16} className="text-blue-500" /> },
+    { label: t.kpiClosedPct,     count: resolutionRate, key: "resolved",       color: "#059669", activeCls: "bg-emerald-50 border-emerald-400 text-emerald-700", icon: <TrendingUp size={16} className="text-emerald-500" />, suffix: "%" },
   ];
 
   // ── Filtered + sorted issue list ──────────────────────────────────────────
@@ -913,30 +1064,33 @@ export default function AuthorityLayout() {
               )}
             </div>
             <p className="text-[10px] text-emerald-200 font-semibold truncate">
-              🔒 District Lock: {authorityDistrictName} District ({authorizedWards.length || 1} Wards)
+              🔒 {t.districtLock} {authorityDistrictName} ({authorizedWards.length || 1} {t.wardsLabel})
             </p>
           </div>
         </div>
 
         <div className="flex-1" />
 
+        {/* Global Language Switcher */}
+        <LanguageSwitcher dark />
+
         {/* View toggle */}
         <div className="flex items-center gap-1 bg-black/20 rounded-xl p-1 overflow-x-auto">
           <button onClick={() => setView("triage")}
             className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${view === "triage" ? "bg-white/20 text-white" : "text-amber-200 hover:text-white"}`}>
-            <LayoutList size={13} /> Triage
+            <LayoutList size={13} /> {t.triageTab}
           </button>
           <button onClick={() => setView("analytics")}
             className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${view === "analytics" ? "bg-white/20 text-white" : "text-amber-200 hover:text-white"}`}>
-            <BarChart3 size={13} /> 3D Analytics
+            <BarChart3 size={13} /> {t.analytics3dTab}
           </button>
           <button onClick={() => setView("staff")}
             className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${view === "staff" ? "bg-white/20 text-white" : "text-amber-200 hover:text-white"}`}>
-            <Users size={13} /> Ward Subordinates
+            <Users size={13} /> {t.wardSubordinatesTab}
           </button>
           <button onClick={() => setView("map")}
             className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${view === "map" ? "bg-white/20 text-white" : "text-amber-200 hover:text-white"}`}>
-            <MapIcon size={13} /> Map
+            <MapIcon size={13} /> {t.mapBtn}
           </button>
         </div>
 
@@ -947,7 +1101,7 @@ export default function AuthorityLayout() {
 
         <button onClick={handleLogout}
           className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-white/20 text-white/70 hover:text-white hover:bg-white/10 transition-colors text-xs font-semibold flex-shrink-0">
-          <LogOut size={14} /><span className="hidden sm:block">Logout</span>
+          <LogOut size={14} /><span className="hidden sm:block">{t.logout}</span>
         </button>
       </header>
 
@@ -972,17 +1126,17 @@ export default function AuthorityLayout() {
             <span className="truncate">{authorityNotifs[0].message}</span>
           </div>
           <div className="flex items-center gap-2 flex-shrink-0">
-            <button
-              type="button"
-              onClick={() => {
-                const target = issues.find((i) => i.id === authorityNotifs[0].issueId);
-                markRead(authorityNotifs[0].id);
-                if (target) setReviewTarget(target);
-              }}
-              className="px-2.5 py-1 rounded-lg bg-blue-600 text-white text-xs font-bold hover:bg-blue-700 transition-colors"
-            >
-              Review Proof
-            </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const target = issues.find((i) => i.id === authorityNotifs[0].issueId);
+                  markRead(authorityNotifs[0].id);
+                  if (target) setReviewTarget(target);
+                }}
+                className="px-2.5 py-1 rounded-lg bg-blue-600 text-white text-xs font-bold hover:bg-blue-700 transition-colors"
+              >
+                {t.reviewProofBtn}
+              </button>
             <button
               type="button"
               onClick={() => markRead(authorityNotifs[0].id)}
@@ -1022,7 +1176,7 @@ export default function AuthorityLayout() {
 
           {/* ── Officer workload (live ward roster) ── */}
           <div className="flex-shrink-0 flex gap-2 px-3 py-2 bg-white border-b border-slate-200 overflow-x-auto items-center">
-            <span className="text-xs font-bold text-slate-400 uppercase tracking-wide flex-shrink-0">Ward Officers</span>
+            <span className="text-xs font-bold text-slate-400 uppercase tracking-wide flex-shrink-0">{t.wardOfficers}</span>
             {fieldStaff
               .filter((sub) => !authorityDistrictId || sub.districtId === authorityDistrictId)
               .map((sub) => {
@@ -1046,7 +1200,7 @@ export default function AuthorityLayout() {
               onClick={() => setView("staff")}
               className="ml-auto px-2.5 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-xs font-bold text-amber-800 hover:bg-amber-100 transition-colors flex-shrink-0"
             >
-              Manage Staff →
+              {t.manageStaff}
             </button>
           </div>
 
@@ -1054,9 +1208,9 @@ export default function AuthorityLayout() {
           <div className="flex-1 overflow-y-auto">
             <div className="flex items-center justify-between px-4 py-2.5 sticky top-0 bg-slate-50/95 backdrop-blur-sm border-b border-slate-100 z-10 gap-2 flex-wrap">
               <p className="text-xs font-bold text-slate-500 uppercase tracking-wide">
-                {displayIssues.length} issues
+                {displayIssues.length} {t.issuesCountLabel}
                 {filterStatus !== "all" && (
-                  <span className="ml-2 text-amber-600 normal-case font-semibold">— filtered</span>
+                  <span className="ml-2 text-amber-600 normal-case font-semibold">— {t.filteredLabel}</span>
                 )}
               </p>
               <div className="flex items-center gap-2">
@@ -1068,7 +1222,7 @@ export default function AuthorityLayout() {
                       jurisdictionScope === "mine" ? "bg-white text-slate-900 shadow-sm" : "text-slate-600"
                     }`}
                   >
-                    🔒 {authorityDistrictName} District
+                    🔒 {authorityDistrictName} {t.districtOnlyScope}
                   </button>
                   <button
                     type="button"
@@ -1077,13 +1231,13 @@ export default function AuthorityLayout() {
                       jurisdictionScope === "all" ? "bg-white text-slate-900 shadow-sm" : "text-slate-600"
                     }`}
                   >
-                    All Districts (Read-Only Outside)
+                    {t.allDistrictsReadOnly}
                   </button>
                 </div>
                 {filterStatus !== "all" && (
                   <button onClick={() => setFilterStatus("all")}
                     className="text-xs text-slate-500 hover:text-slate-800 font-semibold flex items-center gap-1">
-                    <X size={11} /> Clear
+                    <X size={11} /> {t.clearBtn}
                   </button>
                 )}
               </div>
@@ -1092,9 +1246,9 @@ export default function AuthorityLayout() {
             {displayIssues.length === 0 ? (
               <div className="flex flex-col items-center justify-center py-24 text-slate-400 space-y-3">
                 <CheckCircle2 size={48} className="opacity-20" />
-                <p className="text-sm font-semibold">All clear for this filter</p>
+                <p className="text-sm font-semibold">{t.allClearFilter}</p>
                 <button onClick={() => setFilterStatus("all")} className="text-xs text-amber-600 font-semibold hover:underline">
-                  Show all issues
+                  {t.showAllIssues}
                 </button>
               </div>
             ) : (
@@ -1134,11 +1288,11 @@ export default function AuthorityLayout() {
         <div className="flex flex-col flex-1 overflow-hidden">
           <div className="flex-shrink-0 bg-amber-50 border-b border-amber-200 px-4 py-2.5 flex items-center justify-between">
             <p className="text-xs font-semibold text-amber-900">
-              Ward Overview Map — <span className="font-black tabular-nums">{issues.length}</span> total issues
+              {t.wardOverviewMap} — <span className="font-black tabular-nums">{issues.length}</span> {t.totalIssuesWord}
             </p>
             <button onClick={() => setView("triage")}
               className="flex items-center gap-1 text-xs text-amber-700 font-semibold hover:text-amber-900 transition-colors">
-              <ArrowLeft size={12} /> Back to Triage
+              <ArrowLeft size={12} /> {t.backToTriage}
             </button>
           </div>
           <div className="flex-1 min-h-0">

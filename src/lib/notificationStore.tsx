@@ -8,9 +8,11 @@
  * that changes status also fires addNotification().
  */
 import React, {
-  createContext, useContext, useState, useCallback, ReactNode,
+  createContext, useContext, useState, useCallback, useEffect, useRef, ReactNode,
 } from "react";
 import { IssueStatus } from "./mockData";
+
+const STORAGE_NOTIFS_KEY = "nagarpulse_notifications_v1";
 
 export interface CivicNotification {
   id: string;
@@ -44,6 +46,7 @@ interface NotifCtx {
   addNotification: (n: Omit<CivicNotification, "id" | "read" | "at">) => void;
   markRead: (id: string) => void;
   markAllRead: (mobile: string) => void;
+  removeNotificationsForIssue: (issueId: string) => void;
   unreadCount: (mobile: string) => number;
   forCitizen: (mobile: string) => CivicNotification[];
 }
@@ -53,12 +56,50 @@ const Ctx = createContext<NotifCtx>({
   addNotification: () => {},
   markRead: () => {},
   markAllRead: () => {},
+  removeNotificationsForIssue: () => {},
   unreadCount: () => 0,
   forCitizen: () => [],
 });
 
 export function NotificationProvider({ children }: { children: ReactNode }) {
   const [notifs, setNotifs] = useState<CivicNotification[]>([]);
+  const hydratedRef = useRef(false);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    try {
+      const raw = window.localStorage.getItem(STORAGE_NOTIFS_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as CivicNotification[];
+        if (Array.isArray(parsed)) setNotifs(parsed);
+      }
+    } catch {
+      // Ignore storage read errors
+    } finally {
+      hydratedRef.current = true;
+    }
+
+    const onStorage = (e: StorageEvent) => {
+      if (e.key !== STORAGE_NOTIFS_KEY || !e.newValue) return;
+      try {
+        const parsed = JSON.parse(e.newValue) as CivicNotification[];
+        if (Array.isArray(parsed)) setNotifs(parsed);
+      } catch {
+        // Ignore cross-tab parse errors
+      }
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, []);
+
+  useEffect(() => {
+    if (!hydratedRef.current || typeof window === "undefined") return;
+    try {
+      window.localStorage.setItem(STORAGE_NOTIFS_KEY, JSON.stringify(notifs.slice(0, 80)));
+    } catch {
+      // Ignore quota errors
+    }
+  }, [notifs]);
 
   const addNotification = useCallback((n: Omit<CivicNotification, "id" | "read" | "at">) => {
     const notif: CivicNotification = {
@@ -78,6 +119,10 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
     setNotifs((prev) => prev.map((n) => n.citizenMobile === mobile ? { ...n, read: true } : n));
   }, []);
 
+  const removeNotificationsForIssue = useCallback((issueId: string) => {
+    setNotifs((prev) => prev.filter((n) => n.issueId !== issueId));
+  }, []);
+
   const unreadCount = useCallback((mobile: string) =>
     notifs.filter((n) => n.citizenMobile === mobile && !n.read).length,
   [notifs]);
@@ -87,7 +132,15 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
   [notifs]);
 
   return (
-    <Ctx.Provider value={{ notifications: notifs, addNotification, markRead, markAllRead, unreadCount, forCitizen }}>
+    <Ctx.Provider value={{
+      notifications: notifs,
+      addNotification,
+      markRead,
+      markAllRead,
+      removeNotificationsForIssue,
+      unreadCount,
+      forCitizen,
+    }}>
       {children}
     </Ctx.Provider>
   );

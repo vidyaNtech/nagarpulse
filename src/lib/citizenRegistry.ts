@@ -35,8 +35,8 @@ export const DEMO_CITIZEN: CitizenAccount = {
   lat:          12.3098,
   lng:          76.6553,
   initials:     "RK",
-  registeredAt: "2024-01-01T00:00:00.000Z",
-  trustScore:   72,
+  registeredAt: new Date(Date.now() - 14 * 86_400_000).toISOString(),
+  trustScore:   0,
 };
 
 function load(): CitizenAccount[] {
@@ -77,7 +77,7 @@ export function register(account: CitizenAccount): CitizenAccount {
   if (accounts.some((a) => a.mobile === account.mobile)) {
     throw new Error("An account with this mobile number already exists.");
   }
-  const withDefaults: CitizenAccount = { ...account, trustScore: 50, registeredAt: new Date().toISOString() };
+  const withDefaults: CitizenAccount = { ...account, trustScore: 0, registeredAt: new Date().toISOString() };
   save([...accounts, withDefaults]);
   return withDefaults;
 }

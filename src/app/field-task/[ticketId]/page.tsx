@@ -13,7 +13,7 @@ function FieldTaskInner() {
   const searchParams = useSearchParams();
   const token = searchParams.get("token") ?? "";
   const slug = params?.ticketId ?? "";
-  const { isHydrated, dispatches, findIssueBySlug, registerTokenIssue } = useIssues();
+  const { isHydrated, dispatches, activeTokens, findIssueBySlug, registerTokenIssue } = useIssues();
 
   const storedIssue = slug ? findIssueBySlug(slug) : undefined;
   const parsedToken = useMemo(
@@ -86,13 +86,15 @@ function FieldTaskInner() {
     };
   }, [effectiveIssue, dispatches, parsedToken, slug, token]);
 
+  const cleanSlugKey = decodeURIComponent(slug).replace(/^#/, "").trim().toUpperCase();
+  const persistedTokenMatch = Boolean(token && activeTokens[cleanSlugKey]?.token === token);
   const expectedToken = dispatchRecord?.token ?? storedIssue?.dispatchToken;
   const legacySeedMatch = Boolean(storedIssue && expectedToken && token === expectedToken);
   const selfVerifyingMatch = Boolean(parsedToken);
-  const tokenValid = legacySeedMatch || selfVerifyingMatch;
+  const tokenValid = legacySeedMatch || selfVerifyingMatch || persistedTokenMatch;
 
   // Wait for client hydration before concluding a token isn't found in localStorage
-  if (!isHydrated && !selfVerifyingMatch) {
+  if (!isHydrated && !selfVerifyingMatch && !persistedTokenMatch) {
     return (
       <div className="min-h-screen bg-slate-100 flex items-center justify-center text-sm text-slate-500">
         Verifying field dispatch link…

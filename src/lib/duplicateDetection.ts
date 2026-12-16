@@ -235,6 +235,9 @@ export function findSimilarIssues(
     const overlapCoeff = minTitleLen > 0 ? sharedTitleTokens.length / minTitleLen : 0;
 
     const sameCategory = Boolean(candidate.category && candidate.category === issue.category);
+    const exactTitleMatch =
+      candTitleRaw.length >= 3 &&
+      candTitleRaw.toLowerCase() === issue.title.trim().toLowerCase();
 
     // Condition A: Category matches with overlapping problem keywords (or <=250m direct pin proximity)
     const closeSameCategoryPin = sameCategory && distanceM !== undefined && distanceM <= 250;
@@ -246,7 +249,8 @@ export function findSimilarIssues(
     // Condition B: Strong title/keyword similarity across location overlap
     const titleSimilarityMatch =
       hasTypedText &&
-      ((sharedTitleTokens.length >= 2 && (jaccardTitle >= 0.25 || overlapCoeff >= 0.45)) ||
+      (exactTitleMatch ||
+        (sharedTitleTokens.length >= 2 && (jaccardTitle >= 0.25 || overlapCoeff >= 0.45)) ||
         (sameCategory && jaccardTitle >= 0.28) ||
         sharedNonLocProblemTokens.length >= 2);
 

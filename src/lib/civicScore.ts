@@ -34,13 +34,10 @@ export function isIssueOwnedByUser(
   const cleanUserPhone = (userPhone ?? "").replace(/\D/g, "").slice(-10);
   const issuePhone = (issue.reporterPhone ?? issue.reportedByMobile ?? "").replace(/\D/g, "").slice(-10);
 
-  if (issuePhone || issue.reporterId) {
-    if (cleanUserPhone && issuePhone === cleanUserPhone) return true;
-    if (userId && issue.reporterId === userId) return true;
-    return false;
-  }
-
-  return !!issue.isMine && !cleanUserPhone;
+  if (!cleanUserPhone && !userId) return false;
+  if (cleanUserPhone && issuePhone && issuePhone === cleanUserPhone) return true;
+  if (userId && issue.reporterId && issue.reporterId === userId) return true;
+  return false;
 }
 
 export function getCivicTierInfo(score: number): CivicTierInfo {

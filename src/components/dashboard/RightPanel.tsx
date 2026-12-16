@@ -10,6 +10,7 @@ import { Layers, FileText, BookOpen, BarChart3, ChevronLeft, ChevronRight } from
 import { MapFilters } from "./MapFilterBar";
 import { CitizenImpactSummary, isIssueOwnedByUser } from "@/lib/civicScore";
 import { useSession } from "@/lib/session";
+import { useLanguage } from "@/lib/languageStore";
 
 interface Props {
   issues: MapPinType[];
@@ -30,14 +31,7 @@ interface Props {
   onFilterWard: (wardName: string) => void;
 }
 
-const TABS = [
-  { key: "feed",      label: "Ward Feed",  icon: <Layers    size={14} /> },
-  { key: "reports",   label: "My Reports", icon: <FileText  size={14} /> },
-  { key: "passport",  label: "Passport",   icon: <BookOpen  size={14} /> },
-  { key: "scorecard", label: "Scorecard",  icon: <BarChart3 size={14} /> },
-] as const;
-
-type Tab = (typeof TABS)[number]["key"];
+type Tab = "feed" | "reports" | "passport" | "scorecard";
 
 export default function RightPanel({
   issues,
@@ -58,8 +52,16 @@ export default function RightPanel({
   onFilterWard,
 }: Props) {
   const { user } = useSession();
+  const { t } = useLanguage();
   const currentUserPhone = user?.mobile;
   const currentUserId = user?.mobile ? `cit_${user.mobile}` : undefined;
+
+  const TABS: { key: Tab; label: string; icon: React.ReactNode }[] = [
+    { key: "feed",      label: t.wardFeed,     icon: <Layers    size={14} /> },
+    { key: "reports",   label: t.myReportsTab, icon: <FileText  size={14} /> },
+    { key: "passport",  label: t.passport,     icon: <BookOpen  size={14} /> },
+    { key: "scorecard", label: t.scorecard,    icon: <BarChart3 size={14} /> },
+  ];
 
   const [tab, setTab] = useState<Tab>("feed");
   const syncedFeedIssues = filteredIssues ?? issues;

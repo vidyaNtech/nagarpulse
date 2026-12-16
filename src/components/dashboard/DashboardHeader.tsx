@@ -6,6 +6,8 @@ import { MapPin, Plus, Bell, LogOut, CheckCheck, ExternalLink } from "lucide-rea
 import { getCivicTierInfo } from "@/lib/civicScore";
 import { useSession } from "@/lib/session";
 import { useNotifications, CivicNotification } from "@/lib/notificationStore";
+import { useLanguage } from "@/lib/languageStore";
+import LanguageSwitcher from "@/components/LanguageSwitcher";
 
 interface Props {
   onReport: () => void;
@@ -46,6 +48,7 @@ export default function DashboardHeader({ onReport, civicScore: civicScoreProp, 
   const { user, logout } = useSession();
   const router = useRouter();
   const { forCitizen, unreadCount, markRead, markAllRead } = useNotifications();
+  const { t, tierLabel } = useLanguage();
 
   const [bellOpen, setBellOpen] = useState(false);
   const bellRef = useRef<HTMLDivElement>(null);
@@ -112,7 +115,7 @@ export default function DashboardHeader({ onReport, civicScore: civicScoreProp, 
           : "text-emerald-400 flex-shrink-0"
         } />
         <span className="text-xs font-semibold text-white/90 whitespace-nowrap">
-          {user?.role === "authority" ? "🏛 Authority"
+          {user?.role === "authority" ? t.authorityBadge
            : user?.role === "subordinate" ? `🔧 ${user?.empId ?? "Field Officer"}`
            : `${user?.wardName ?? "Ward 24"}, ${user?.districtName ?? "Mysuru"}`}
         </span>
@@ -120,13 +123,16 @@ export default function DashboardHeader({ onReport, civicScore: civicScoreProp, 
 
       <div className="flex-1" />
 
+      {/* Global Language Switcher */}
+      <LanguageSwitcher dark />
+
       {/* Civic Score (citizen only) */}
       {user?.role === "citizen" && (
         <div className="hidden md:flex flex-col items-end gap-0.5 mr-2">
           <div className="flex items-center gap-2">
-            <span className="text-xs font-bold text-amber-400 tabular-nums">{liveScore.toLocaleString()} Pts</span>
+            <span className="text-xs font-bold text-amber-400 tabular-nums">{liveScore.toLocaleString()} {t.pts}</span>
             <span className="text-xs bg-amber-500/20 border border-amber-500/30 text-amber-300 font-semibold px-2 py-0.5 rounded-full whitespace-nowrap">
-              {tierInfo.tier}
+              {tierLabel(tierInfo.tier)}
             </span>
           </div>
           <div className="flex items-center gap-1.5">
@@ -143,7 +149,7 @@ export default function DashboardHeader({ onReport, civicScore: civicScoreProp, 
       {user?.role === "citizen" && (
         <button onClick={onReport}
           className="hidden lg:flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-sm px-4 py-2 rounded-xl transition-colors shadow-md shadow-emerald-900/40 flex-shrink-0">
-          <Plus size={16} /> Report Civic Issue
+          <Plus size={16} /> {t.reportCivicIssue}
         </button>
       )}
 
@@ -186,7 +192,7 @@ export default function DashboardHeader({ onReport, civicScore: civicScoreProp, 
               <div className="flex items-center justify-between px-4 py-3 border-b border-slate-100 bg-slate-50">
                 <div className="flex items-center gap-2">
                   <Bell size={14} className="text-slate-600" />
-                  <span className="text-sm font-bold text-slate-800">Notifications</span>
+                  <span className="text-sm font-bold text-slate-800">{t.notifications}</span>
                   {unread > 0 && (
                     <span className="bg-red-500 text-white text-xs font-black px-1.5 py-0.5 rounded-full">{unread}</span>
                   )}
@@ -194,7 +200,7 @@ export default function DashboardHeader({ onReport, civicScore: civicScoreProp, 
                 {unread > 0 && (
                   <button onClick={() => markAllRead(mobile)}
                     className="flex items-center gap-1 text-xs text-emerald-600 font-semibold hover:text-emerald-700 transition-colors">
-                    <CheckCheck size={12} /> Mark all read
+                    <CheckCheck size={12} /> {t.markAllRead}
                   </button>
                 )}
               </div>
@@ -204,8 +210,8 @@ export default function DashboardHeader({ onReport, civicScore: civicScoreProp, 
                 {myNotifs.length === 0 ? (
                   <div className="flex flex-col items-center justify-center py-10 text-slate-400 space-y-2">
                     <Bell size={28} className="opacity-20" />
-                    <p className="text-sm font-semibold">No notifications yet</p>
-                    <p className="text-xs opacity-70">Updates on your reports will appear here</p>
+                    <p className="text-sm font-semibold">{t.noNotifications}</p>
+                    <p className="text-xs opacity-70">{t.noNotificationsSub}</p>
                   </div>
                 ) : (
                   myNotifs.map((n) => (
@@ -222,7 +228,7 @@ export default function DashboardHeader({ onReport, civicScore: civicScoreProp, 
                           <span className="text-[10px] text-slate-400">{timeAgo(n.at)}</span>
                           {n.actionRating && (
                             <span className="flex items-center gap-0.5 text-[10px] text-amber-600 font-semibold">
-                              <ExternalLink size={9} /> Rate & verify
+                              <ExternalLink size={9} /> {t.rateAndVerify}
                             </span>
                           )}
                         </div>
@@ -245,9 +251,9 @@ export default function DashboardHeader({ onReport, civicScore: civicScoreProp, 
       </div>
 
       {/* Logout */}
-      <button onClick={handleLogout} title="Logout"
+      <button onClick={handleLogout} title={t.logout}
         className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-white/20 text-white/70 hover:text-white hover:bg-white/10 transition-colors text-xs font-semibold flex-shrink-0">
-        <LogOut size={14} /><span className="hidden sm:block">Logout</span>
+        <LogOut size={14} /><span className="hidden sm:block">{t.logout}</span>
       </button>
     </header>
   );

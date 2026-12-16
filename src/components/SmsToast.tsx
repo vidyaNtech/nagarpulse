@@ -11,13 +11,19 @@ import {
   Smartphone,
   Send,
   CheckCircle2,
+  Copy,
+  Check,
+  FileDown,
 } from "lucide-react";
 import { Language } from "@/lib/types";
 import { translations } from "@/lib/i18n";
-import { FieldDispatchRecord, buildDispatchMessage } from "@/lib/issueStore";
+import { useLanguage } from "@/lib/languageStore";
+import { FieldDispatchRecord, buildDispatchMessage, useIssues } from "@/lib/issueStore";
 import { CATEGORY_CONFIG } from "@/lib/categoryConfig";
 import { maskMobile } from "@/lib/officialRoster";
-import { WORK_ORDER_LANGS, WorkOrderLang } from "@/lib/workOrderI18n";
+import { WORK_ORDER_LANGS, WorkOrderLang, getWorkOrderCopy } from "@/lib/workOrderI18n";
+import { buildWhatsAppSendUrl } from "@/lib/whatsappDispatch";
+import { downloadWorkOrderPdf } from "@/lib/workOrderPdf";
 
 interface Props {
   mobile?: string;
@@ -27,11 +33,17 @@ interface Props {
   lang?: Language;
 }
 
-export default function SmsToast({ mobile = "", otp, dispatch, onDismiss, lang = "en" }: Props) {
-  const t = translations[lang];
+export default function SmsToast({ mobile = "", otp, dispatch, onDismiss, lang: langProp }: Props) {
+  const { lang: ctxLang, catLabel } = useLanguage();
+  const { issues } = useIssues();
+  const activeLang = langProp ?? ctxLang;
+  const t = translations[activeLang];
+  const woCopy = getWorkOrderCopy(activeLang);
   const [visible, setVisible] = useState(true);
-  const [woLang, setWoLang] = useState<WorkOrderLang>(dispatch?.dispatchLang ?? "en");
-  const durationSec = dispatch ? 28 : 15;
+  const [woLang, setWoLang] = useState<WorkOrderLang>(dispatch?.dispatchLang ?? activeLang);
+  const [copied, setCopied] = useState(false);
+  const [downloadingPdf, setDownloadingPdf] = useState(false);
+  const durationSec = dispatch ? 35 : 15;
 
   useEffect(() => {
     if (dispatch?.dispatchLang) {
@@ -52,19 +64,65 @@ export default function SmsToast({ mobile = "", otp, dispatch, onDismiss, lang =
     ? `+91 ${targetMobile}`
     : `+91 ${targetMobile.slice(0, 5)}-${targetMobile.slice(5)}`;
 
-  const digits10 = dispatch
-    ? dispatch.subordinateMobile.replace(/\D/g, "").slice(-10)
-    : "";
   const fullMagicUrl =
     dispatch && typeof window !== "undefined"
       ? `${window.location.origin}${dispatch.magicLink}`
       : dispatch?.magicLink ?? "";
+  const matchedIssue = dispatch ? issues.find((i) => i.id === dispatch.issueId) : undefined;
   const dispatchMessage = dispatch
-    ? buildDispatchMessage(dispatch, fullMagicUrl, woLang)
+    ? buildDispatchMessage(
+        { ...dispatch, aiAnalysis: matchedIssue?.aiAnalysis },
+        fullMagicUrl,
+        woLang,
+      )
     : "";
   const whatsappUrl = dispatch
-    ? `https://wa.me/91${digits10}?text=${encodeURIComponent(dispatchMessage)}`
+    ? buildWhatsAppSendUrl(dispatch.subordinateMobile, dispatchMessage)
     : "#";
+
+  const handleCopyMessage = async () => {
+    if (!dispatchMessage) return;
+    try {
+      await navigator.clipboard.writeText(dispatchMessage);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2500);
+    } catch {
+      // ignore clipboard errors
+    }
+  };
+
+  const handleDownloadPdf = async () => {
+    if (!dispatch) return;
+    setDownloadingPdf(true);
+    try {
+      await downloadWorkOrderPdf({
+        ticketId: dispatch.ticketId,
+        title: dispatch.title,
+        description: matchedIssue?.description,
+        category: dispatch.category,
+        priority: dispatch.priority,
+        districtName: dispatch.districtName,
+        wardNumber: dispatch.wardNumber,
+        wardName: dispatch.wardName,
+        landmark: dispatch.landmark,
+        lat: dispatch.lat,
+        lng: dispatch.lng,
+        deadline: dispatch.deadline,
+        beforeImage: matchedIssue?.beforeImage,
+        subordinateName: dispatch.subordinateName,
+        subordinateEmpId: dispatch.subordinateEmpId,
+        subordinateMobile: dispatch.subordinateMobile,
+        authorityName: dispatch.authorityName,
+        authorityEmpId: dispatch.authorityEmpId,
+        instructions: dispatch.instructions,
+        magicLink: dispatch.magicLink,
+        aiAnalysis: matchedIssue?.aiAnalysis,
+        lang: woLang,
+      });
+    } finally {
+      setDownloadingPdf(false);
+    }
+  };
 
   return (
     <AnimatePresence>
@@ -74,14 +132,14 @@ export default function SmsToast({ mobile = "", otp, dispatch, onDismiss, lang =
           animate={{ opacity: 1, x: 0, scale: 1 }}
           exit={{ opacity: 0, x: 80, scale: 0.95 }}
           transition={{ type: "spring", stiffness: 340, damping: 28 }}
-          className="fixed top-4 right-4 z-[950] w-80 sm:w-[400px] rounded-2xl shadow-2xl overflow-hidden border border-emerald-200 bg-white"
+          className="fixed top-4 right-4 z-[950] w-80 sm:w-[420px] rounded-2xl shadow-2xl overflow-hidden border border-emerald-200 bg-white"
           role="alert"
           aria-live="assertive"
         >
           <div className="flex items-center gap-2 bg-[#0F172A] px-4 py-2.5">
             <MessageSquare size={14} className="text-emerald-400 flex-shrink-0" />
             <span className="text-xs font-bold text-white/95 flex-1">
-              {dispatch ? "Field Task Dispatch Confirmation" : t.smsGateway}
+              {dispatch ? t.fieldDispatchConfirmation : t.smsGateway}
             </span>
             {dispatch && (
               <span
@@ -91,7 +149,7 @@ export default function SmsToast({ mobile = "", otp, dispatch, onDismiss, lang =
                     : "bg-amber-500/20 text-amber-200 border border-amber-400/40"
                 }`}
               >
-                {dispatch.smsSimulated === false ? "✓ SMS Sent" : "Simulated SMS"}
+                {dispatch.smsSimulated === false ? t.smsSentBadge : t.simulatedSmsBadge}
               </span>
             )}
             <button
@@ -100,18 +158,18 @@ export default function SmsToast({ mobile = "", otp, dispatch, onDismiss, lang =
                 onDismiss();
               }}
               className="text-white/40 hover:text-white transition-colors"
-              aria-label="Dismiss"
+              aria-label={t.dismiss}
             >
               <X size={13} />
             </button>
           </div>
 
           {dispatch ? (
-            <div className="bg-white px-4 py-3 space-y-3">
+            <div className="bg-white px-4 py-3 space-y-2.5">
               <div className="flex items-center justify-between gap-2 text-xs">
                 <span className="text-slate-600 flex items-center gap-1">
                   <Smartphone size={12} className="text-emerald-600" />
-                  To: <strong className="text-slate-900">{dispatch.subordinateName}</strong> ({dispatch.subordinateEmpId})
+                  <strong className="text-slate-900">{dispatch.subordinateName}</strong> ({dispatch.subordinateEmpId})
                 </span>
                 <span className="font-mono text-[11px] font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full">
                   {masked}
@@ -128,13 +186,13 @@ export default function SmsToast({ mobile = "", otp, dispatch, onDismiss, lang =
                       background: CATEGORY_CONFIG[dispatch.category].bg,
                     }}
                   >
-                    {CATEGORY_CONFIG[dispatch.category].label}
+                    {catLabel(dispatch.category)}
                   </span>
                 </div>
                 <p className="text-xs font-bold text-slate-800 leading-snug">{dispatch.title}</p>
                 <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-slate-500">
                   <span className="flex items-center gap-1">
-                    <MapPin size={10} /> {dispatch.districtName} · Ward #{dispatch.wardNumber} ({dispatch.wardName})
+                    <MapPin size={10} /> {dispatch.districtName} · #{dispatch.wardNumber} ({dispatch.wardName})
                   </span>
                   <span className="flex items-center gap-1">
                     <Calendar size={10} /> SLA: {dispatch.deadline}
@@ -142,12 +200,7 @@ export default function SmsToast({ mobile = "", otp, dispatch, onDismiss, lang =
                 </div>
                 {(dispatch.aiWorkers || dispatch.aiBudgetInr) && (
                   <p className="text-[11px] font-semibold text-indigo-800 bg-indigo-50 border border-indigo-200 rounded-lg px-2 py-1 mt-1">
-                    AI Work Order: {dispatch.aiWorkers ?? 2} workers · Daily Est. ₹{(dispatch.aiBudgetInr ?? 0).toLocaleString("en-IN")}
-                  </p>
-                )}
-                {dispatch.instructions && (
-                  <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2 py-1 mt-1">
-                    Note: {dispatch.instructions}
+                    {woCopy.aiSummaryTitle}: {dispatch.aiWorkers ?? 2} {t.aiWorkersUnit} · ₹{(dispatch.aiBudgetInr ?? 0).toLocaleString("en-IN")}
                   </p>
                 )}
               </div>
@@ -156,14 +209,14 @@ export default function SmsToast({ mobile = "", otp, dispatch, onDismiss, lang =
                 <CheckCircle2 size={12} className="flex-shrink-0" />
                 <span>
                   {dispatch.smsSimulated === false
-                    ? `Real SMS delivered via TextBee to ${masked}`
-                    : `Simulated SMS ready (add TEXTBEE_API_KEY for live carrier SMS)`}
+                    ? `${t.realSmsDelivered} ${masked}`
+                    : t.simulatedSmsReady}
                 </span>
               </div>
 
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
-                  Translate WhatsApp Work Order:
+                  {t.translateWhatsAppWorkOrder}
                 </span>
                 <div className="flex gap-1">
                   {WORK_ORDER_LANGS.map((l) => (
@@ -183,24 +236,41 @@ export default function SmsToast({ mobile = "", otp, dispatch, onDismiss, lang =
                 </div>
               </div>
 
+              {/* Primary Work-Order PDF + WhatsApp + Copy + Preview actions */}
               <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={handleDownloadPdf}
+                  disabled={downloadingPdf}
+                  className="col-span-2 flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white text-xs font-bold transition-colors shadow-sm"
+                >
+                  <FileDown size={13} /> 📄 {t.downloadWorkOrderPdf}
+                </button>
                 <a
                   href={whatsappUrl}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-[#25D366] hover:bg-[#1fb858] text-white text-xs font-bold transition-colors shadow-sm"
                 >
-                  <Send size={12} /> Send via WhatsApp
+                  <Send size={12} /> {t.sendViaWhatsApp}
                 </a>
+                <button
+                  type="button"
+                  onClick={handleCopyMessage}
+                  className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold transition-colors border border-slate-200"
+                >
+                  {copied ? <Check size={12} className="text-emerald-600" /> : <Copy size={12} />}
+                  {copied ? t.copiedFeedback : t.copyMessageLink}
+                </button>
                 <Link
                   href={dispatch.magicLink}
                   onClick={() => {
                     setVisible(false);
                     onDismiss();
                   }}
-                  className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold transition-colors shadow-sm"
+                  className="col-span-2 flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold transition-colors shadow-sm"
                 >
-                  Preview Field Task <ExternalLink size={12} />
+                  {t.previewFieldTask} <ExternalLink size={12} />
                 </Link>
               </div>
             </div>

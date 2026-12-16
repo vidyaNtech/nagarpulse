@@ -1,9 +1,11 @@
 import {
+  AiFundAuditRuleResult,
   AiFundMisuseAudit,
   AiIssueAnalysis,
   AiMaterialItem,
   IssueCategory,
   IssueSeverity,
+  MapPin,
 } from "./mockData";
 
 export interface AiAnalysisInput {
@@ -45,22 +47,142 @@ function roundInr(n: number): number {
   return Math.max(50, Math.round(n / 10) * 10);
 }
 
-/** Evaluates vendor/subordinate expense claim against NagaraPulse AI daily cost benchmark. */
+export interface FundAuditContext {
+  issueId?: string;
+  expenseBillNote?: string;
+  afterImage?: string;
+  allIssues?: Pick<MapPin, "id" | "ticketId" | "claimedExpenseInr" | "expenseBillNote" | "afterImage">[];
+}
+
+/** Evaluates vendor/subordinate expense claim against NagaraPulse AI daily cost benchmark + duplicate bill/amount/image checks. */
 export function evaluateFundMisuse(
   baselineEstimateInr: number,
   claimedExpenseInr?: number,
+  context?: FundAuditContext,
 ): AiFundMisuseAudit {
+  const rules: AiFundAuditRuleResult[] = [];
+  const otherIssues = (context?.allIssues ?? []).filter((i) => i.id !== context?.issueId);
+
+  // Rule 1: Duplicate Invoice / Bill Reference Check
+  const cleanBill = (context?.expenseBillNote ?? "").trim().toLowerCase();
+  const dupBillMatch =
+    cleanBill.length >= 3
+      ? otherIssues.find((i) => (i.expenseBillNote ?? "").trim().toLowerCase() === cleanBill)
+      : undefined;
+  if (dupBillMatch) {
+    rules.push({
+      rule: "Duplicate Invoice Ref",
+      status: "flagged",
+      detail: `Matches bill reference on ${dupBillMatch.ticketId}`,
+    });
+  } else {
+    rules.push({
+      rule: "Duplicate Invoice Ref",
+      status: "pass",
+      detail: cleanBill ? "Unique bill reference" : "No bill ref claimed",
+    });
+  }
+
+  // Rule 2: Duplicate Proof Photo Check (custom uploaded proof images)
+  const cleanImg = (context?.afterImage ?? "").trim();
+  const isCustomImg = cleanImg.startsWith("data:") || cleanImg.startsWith("blob:");
+  const dupImgMatch = isCustomImg
+    ? otherIssues.find((i) => (i.afterImage ?? "").trim() === cleanImg)
+    : undefined;
+  if (dupImgMatch) {
+    rules.push({
+      rule: "Duplicate Proof Image",
+      status: "flagged",
+      detail: `After-photo matches ${dupImgMatch.ticketId}`,
+    });
+  } else {
+    rules.push({
+      rule: "Duplicate Proof Image",
+      status: "pass",
+      detail: cleanImg ? "Unique completion proof" : "Awaiting proof photo",
+    });
+  }
+
   if (typeof claimedExpenseInr !== "number" || !Number.isFinite(claimedExpenseInr) || claimedExpenseInr <= 0) {
+    rules.push({
+      rule: "Budget Overrun Check",
+      status: "pass",
+      detail: `Baseline locked at ₹${baselineEstimateInr.toLocaleString("en-IN")}`,
+    });
+    const hasDupFlag = rules.some((r) => r.status === "flagged");
     return {
-      status: "normal",
+      status: hasDupFlag ? "flagged" : "normal",
       baselineEstimateInr,
-      summary: `AI daily cost baseline locked at ₹${baselineEstimateInr.toLocaleString("en-IN")}. Awaiting field expense claim for audit.`,
+      auditRules: rules,
+      summary: hasDupFlag
+        ? `Anomaly Flagged: ${rules.find((r) => r.status === "flagged")?.detail}.`
+        : `AI daily cost baseline locked at ₹${baselineEstimateInr.toLocaleString("en-IN")}. Awaiting field expense claim for audit.`,
     };
   }
 
   const claimed = Math.round(claimedExpenseInr);
   const excessInr = Math.round(claimed - baselineEstimateInr);
   const variancePct = Math.round(((claimed - baselineEstimateInr) / Math.max(1, baselineEstimateInr)) * 100);
+
+  // Rule 3: Duplicate Exact Claim Amount Check
+  const dupAmtMatch = otherIssues.find((i) => i.claimedExpenseInr === claimed);
+  if (dupAmtMatch) {
+    rules.push({
+      rule: "Duplicate Claim Amount",
+      status: "watch",
+      detail: `Exact ₹${claimed.toLocaleString("en-IN")} also claimed on ${dupAmtMatch.ticketId}`,
+    });
+  } else {
+    rules.push({
+      rule: "Duplicate Claim Amount",
+      status: "pass",
+      detail: "Unique claim amount",
+    });
+  }
+
+  // Rule 4: Budget Overrun / Variance Check
+  let budgetStatus: "pass" | "watch" | "flagged" = "pass";
+  if (variancePct > 35) {
+    budgetStatus = "flagged";
+    rules.push({
+      rule: "Budget Overrun Check",
+      status: "flagged",
+      detail: `+${variancePct}% above ₹${baselineEstimateInr.toLocaleString("en-IN")} (>35% threshold)`,
+    });
+  } else if (variancePct > 15 || variancePct < -35) {
+    budgetStatus = "watch";
+    rules.push({
+      rule: "Budget Overrun Check",
+      status: "watch",
+      detail: `${variancePct >= 0 ? "+" : ""}${variancePct}% vs ₹${baselineEstimateInr.toLocaleString("en-IN")}`,
+    });
+  } else {
+    rules.push({
+      rule: "Budget Overrun Check",
+      status: "pass",
+      detail: `${variancePct >= 0 ? "+" : ""}${variancePct}% within ±15% band`,
+    });
+  }
+
+  const overallStatus: "normal" | "watch" | "flagged" =
+    rules.some((r) => r.status === "flagged")
+      ? "flagged"
+      : rules.some((r) => r.status === "watch")
+      ? "watch"
+      : "normal";
+
+  if (dupBillMatch || dupImgMatch) {
+    const dupReasons = rules.filter((r) => r.status === "flagged").map((r) => `${r.rule}: ${r.detail}`);
+    return {
+      status: "flagged",
+      baselineEstimateInr,
+      claimedExpenseInr: claimed,
+      variancePct,
+      excessInr,
+      auditRules: rules,
+      summary: `Duplicate Anomaly Flagged (${dupReasons.join("; ")}). Verify original bills & site photos before approving.`,
+    };
+  }
 
   if (variancePct > 35) {
     return {
@@ -69,6 +191,7 @@ export function evaluateFundMisuse(
       claimedExpenseInr: claimed,
       variancePct,
       excessInr,
+      auditRules: rules,
       summary: `Potential Fund Misuse Flagged: Claimed ₹${claimed.toLocaleString("en-IN")} exceeds AI daily estimate (₹${baselineEstimateInr.toLocaleString("en-IN")}) by +${variancePct}% (₹${excessInr.toLocaleString("en-IN")} excess). Verify bills & material quantities before signing off.`,
     };
   }
@@ -80,6 +203,7 @@ export function evaluateFundMisuse(
       claimedExpenseInr: claimed,
       variancePct,
       excessInr,
+      auditRules: rules,
       summary: `Cost Variance Watch: Claimed ₹${claimed.toLocaleString("en-IN")} is +${variancePct}% above AI benchmark (₹${baselineEstimateInr.toLocaleString("en-IN")}). Check supporting vendor invoices.`,
     };
   }
@@ -91,17 +215,21 @@ export function evaluateFundMisuse(
       claimedExpenseInr: claimed,
       variancePct,
       excessInr,
+      auditRules: rules,
       summary: `Substandard Material Risk: Claimed ₹${claimed.toLocaleString("en-IN")} is ${variancePct}% below AI estimate (₹${baselineEstimateInr.toLocaleString("en-IN")}). Inspect repair durability carefully.`,
     };
   }
 
   return {
-    status: "normal",
+    status: overallStatus,
     baselineEstimateInr,
     claimedExpenseInr: claimed,
     variancePct,
     excessInr,
-    summary: `Within AI Benchmark: Claimed ₹${claimed.toLocaleString("en-IN")} (${variancePct >= 0 ? "+" : ""}${variancePct}% vs ₹${baselineEstimateInr.toLocaleString("en-IN")}) passes NagaraPulse audit.`,
+    auditRules: rules,
+    summary: dupAmtMatch
+      ? `Duplicate Amount Watch: ₹${claimed.toLocaleString("en-IN")} matches ${dupAmtMatch.ticketId}; within AI cost band (${variancePct >= 0 ? "+" : ""}${variancePct}%).`
+      : `Within AI Benchmark: Claimed ₹${claimed.toLocaleString("en-IN")} (${variancePct >= 0 ? "+" : ""}${variancePct}% vs ₹${baselineEstimateInr.toLocaleString("en-IN")}) passes NagaraPulse audit.`,
   };
 }
 

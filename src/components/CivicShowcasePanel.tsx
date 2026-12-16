@@ -72,7 +72,22 @@ const roleData = {
 
 export default function CivicShowcasePanel({ role, lang, onLangChange }: Props) {
   const t = translations[lang];
-  const data = roleData[role];
+  const localizedRoles = {
+    citizen: {
+      ...roleData.citizen,
+      badge: lang === "kn" ? "ನಾಗರಿಕ ಪೋರ್ಟಲ್" : lang === "hi" ? "नागरिक पोर्टल" : roleData.citizen.badge,
+      headline: lang === "kn" ? "ವರದಿ ಮಾಡಿ • ಟ್ರ್ಯಾಕ್ ಮಾಡಿ • ನಾಗರಿಕ ಅಂಕ ಗಳಿಸಿ" : lang === "hi" ? "रिपोर्ट करें • ट्रैक करें • नागरिक अंक कमाएं" : roleData.citizen.headline,
+      subline: lang === "kn" ? "ನಿಮ್ಮ ವಾರ್ಡ್ ಬದಲಾವಣೆಯ ಭಾಗವಾಗಿ. ಸಮಸ್ಯೆಗಳನ್ನು ವರದಿ ಮಾಡಿ ಮತ್ತು ನಾಗರಿಕ ಅಂಕಗಳನ್ನು ಗಳಿಸಿ." : lang === "hi" ? "अपने वार्ड में बदलाव लाएं। समस्याएं दर्ज करें, समाधान ट्रैक करें और नागरिक अंक कमाएं।" : roleData.citizen.subline,
+    },
+    subordinate: roleData.subordinate,
+    authority: {
+      ...roleData.authority,
+      badge: lang === "kn" ? "ಆಡಳಿತ ಕವಚ" : lang === "hi" ? "शासन कवच" : roleData.authority.badge,
+      headline: lang === "kn" ? "ಬಜೆಟ್ ಅನುಮೋದನೆ · SLA ಎಚ್ಚರಿಕೆ · ವಾರ್ಡ್ ವಿಶ್ಲೇಷಣೆ" : lang === "hi" ? "बजट स्वीकृति · SLA निगरानी · वार्ड विश्लेषण" : roleData.authority.headline,
+      subline: lang === "kn" ? "ಪುರಸಭಾ ಕಾರ್ಯಾಚರಣೆಗಳನ್ನು ಮೇಲ್ವಿಚಾರಣೆ ಮಾಡಿ ಮತ್ತು ಎಲ್ಲಾ ವಾರ್ಡ್‌ಗಳಲ್ಲಿ SLA ಅನುಸರಣೆಯನ್ನು ಪರಿಶೀಲಿಸಿ." : lang === "hi" ? "नगरपालिका कार्यों की निगरानी करें, व्यय स्वीकृत करें और सभी वार्डों में SLA अनुपालन देखें।" : roleData.authority.subline,
+    },
+  };
+  const data = localizedRoles[role];
 
   return (
     <div className="relative h-full flex flex-col overflow-hidden bg-gradient-to-br from-[#0F172A] to-[#1E293B]">

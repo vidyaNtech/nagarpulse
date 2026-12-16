@@ -308,7 +308,7 @@ export default function CitizenForm({ lang }: Props) {
         lng:          regLng,
         initials,
         registeredAt: new Date().toISOString(),
-        trustScore:   50,
+        trustScore:   0,
       };
       const saved = register(account);
 
@@ -369,7 +369,7 @@ export default function CitizenForm({ lang }: Props) {
             {/* Demo fill */}
             <button type="button" onClick={fillDemo}
               className="w-full flex items-center justify-center gap-2 py-2 bg-emerald-50 border border-emerald-200 text-emerald-700 rounded-xl text-xs font-semibold hover:bg-emerald-100 transition-colors">
-              <Zap size={12} /> Fill Demo Citizen (Ramesh Kumar)
+              <Zap size={12} /> {t.fillDemoCitizen}
             </button>
 
             {/* Mobile */}
@@ -401,7 +401,7 @@ export default function CitizenForm({ lang }: Props) {
               <div className="relative">
                 <input type={showLoginPw ? "text" : "password"} value={loginPassword}
                   onChange={e => { setLoginPassword(e.target.value); setLoginError(""); setLoginOtpSent(false); setLoginOtpVerified(false); }}
-                  placeholder="Enter your password"
+                  placeholder={t.enterPassword}
                   className="w-full px-4 py-3 bg-white border border-slate-200 rounded-xl text-sm placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-400 pr-10 transition-all"
                   required />
                 <button type="button" onClick={() => setShowLoginPw(v => !v)}
@@ -413,14 +413,14 @@ export default function CitizenForm({ lang }: Props) {
 
             {/* OTP verification step */}
             <div className="space-y-2">
-              <label className="block text-xs font-semibold text-slate-600 uppercase tracking-wide">Mobile OTP Verification</label>
+              <label className="block text-xs font-semibold text-slate-600 uppercase tracking-wide">{t.mobileOtpVerification}</label>
               {!loginOtpSent ? (
                 <button type="button" onClick={handleSendLoginOtp}
                   disabled={loginMobile.length !== 10 || !loginPassword || loginSendingOtp}
                   className="w-full flex items-center justify-center gap-2 py-2.5 bg-slate-50 border border-slate-200 text-slate-700 rounded-xl text-sm font-semibold hover:bg-slate-100 transition-colors disabled:opacity-40 disabled:cursor-not-allowed">
                   {loginSendingOtp
-                    ? <><Loader2 size={14} className="animate-spin" /> Sending OTP…</>
-                    : <>Send OTP to Registered +91 {loginMobile || "XXXXXXXXXX"}</>}
+                    ? <><Loader2 size={14} className="animate-spin" /> {t.sendingOtp}</>
+                    : <>{t.sendOtp} (+91 {loginMobile || "XXXXXXXXXX"})</>}
                 </button>
               ) : (
                 <div className="bg-slate-50 rounded-xl p-3 border border-slate-200 space-y-3">
@@ -465,8 +465,8 @@ export default function CitizenForm({ lang }: Props) {
 
             <button type="submit" disabled={loginLoading || loginSuccess}
               className="w-full flex items-center justify-center gap-2 py-3.5 bg-gradient-to-r from-emerald-600 to-emerald-500 text-white rounded-xl font-semibold text-sm hover:from-emerald-700 hover:to-emerald-600 disabled:opacity-70 transition-all shadow-sm mt-1">
-              {loginLoading ? <><Loader2 size={16} className="animate-spin" /> Verifying…</>
-               : loginSuccess ? <><CheckCircle2 size={16} /> Welcome back!</>
+              {loginLoading ? <><Loader2 size={16} className="animate-spin" /> {t.verifying}</>
+               : loginSuccess ? <><CheckCircle2 size={16} /> {t.welcomeBack}</>
                : <>{t.login} <ArrowRight size={16} /></>}
             </button>
           </motion.form>
@@ -549,12 +549,12 @@ export default function CitizenForm({ lang }: Props) {
             {/* Permanent address */}
             <div className="space-y-1.5">
               <label className="block text-xs font-semibold text-slate-600 uppercase tracking-wide">
-                Permanent Address
+                {t.permanentAddress}
               </label>
               <div className="relative">
                 <MapPin size={15} className="absolute left-3.5 top-3.5 text-slate-400" />
                 <textarea value={regAddress} onChange={e => { setRegAddress(e.target.value); setRegError(""); }}
-                  placeholder="House no., Street, Locality, City"
+                  placeholder={t.addressPlaceholder}
                   rows={2}
                   className="w-full pl-10 pr-4 py-3 bg-white border border-slate-200 rounded-xl text-sm placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-400 transition-all resize-none"
                   required />
@@ -582,7 +582,7 @@ export default function CitizenForm({ lang }: Props) {
               <PasswordField value={regConfirm} onChange={v => { setRegConfirm(v); setRegError(""); }}
                 label={t.confirmPassword} lang={lang} id="reg-confirm" />
               {regConfirm && regPassword !== regConfirm && (
-                <p className="text-xs text-red-500 font-medium">Passwords do not match</p>
+                <p className="text-xs text-red-500 font-medium">{t.passwordsMismatch}</p>
               )}
             </div>
 
@@ -599,8 +599,8 @@ export default function CitizenForm({ lang }: Props) {
 
             <button type="submit" disabled={regLoading || regSuccess}
               className="w-full flex items-center justify-center gap-2 py-3.5 bg-gradient-to-r from-emerald-600 to-emerald-500 text-white rounded-xl font-semibold text-sm hover:from-emerald-700 hover:to-emerald-600 disabled:opacity-50 disabled:cursor-not-allowed transition-all shadow-sm mt-1">
-              {regLoading ? <><Loader2 size={16} className="animate-spin" /> Creating account…</>
-               : regSuccess ? <><CheckCircle2 size={16} /> Account Created!</>
+              {regLoading ? <><Loader2 size={16} className="animate-spin" /> {t.creatingAccount}</>
+               : regSuccess ? <><CheckCircle2 size={16} /> {t.accountCreated}</>
                : <>{t.createAccount} <ChevronRight size={16} /></>}
             </button>
           </motion.form>

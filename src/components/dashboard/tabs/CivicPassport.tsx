@@ -4,6 +4,7 @@ import { motion } from "framer-motion";
 import { Trophy, Star, Zap, CheckCircle2, Lock } from "lucide-react";
 import { MapPin as MapPinType, LEADERBOARD, REWARDS } from "@/lib/mockData";
 import { useSession } from "@/lib/session";
+import { useLanguage } from "@/lib/languageStore";
 import {
   CitizenImpactSummary,
   computeCitizenImpact,
@@ -53,6 +54,7 @@ function AnimatedCounter({ value }: { value: number }) {
 
 export default function CivicPassport({ civicScore, impactSummary, issues }: Props) {
   const { user } = useSession();
+  const { t, tierLabel } = useLanguage();
   const [redeeming, setRedeeming] = useState<string | null>(null);
   const [redeemed, setRedeemed] = useState<Set<string>>(new Set());
 
@@ -185,7 +187,7 @@ export default function CivicPassport({ civicScore, impactSummary, issues }: Pro
       {/* ── Section 1: Passport Header ─────────────────────────────────── */}
       <div className="bg-gradient-to-br from-[#0F172A] to-[#1E293B] rounded-2xl p-4 text-white">
         <p className="text-xs text-white/40 uppercase tracking-widest mb-3 font-semibold">
-          Civic Impact Passport
+          {t.civicImpactPassport}
         </p>
 
         {/* Avatar + name */}
@@ -202,13 +204,13 @@ export default function CivicPassport({ civicScore, impactSummary, issues }: Pro
             </p>
           </div>
           <span className="inline-flex items-center gap-1.5 bg-amber-500/20 border border-amber-500/30 text-amber-300 font-bold text-xs px-3 py-1.5 rounded-full flex-shrink-0">
-            <Trophy size={11} /> {tierInfo.tier}
+            <Trophy size={11} /> {tierLabel(tierInfo.tier)}
           </span>
         </div>
 
         {/* Score */}
         <div className="mb-3">
-          <p className="text-xs text-white/50 uppercase tracking-wide mb-1">Civic Score</p>
+          <p className="text-xs text-white/50 uppercase tracking-wide mb-1">{t.civicScore}</p>
           <p className="text-4xl font-black tabular-nums text-white">
             <AnimatedCounter value={liveScore} />
           </p>
@@ -217,7 +219,7 @@ export default function CivicPassport({ civicScore, impactSummary, issues }: Pro
         {/* Progress bar */}
         <div>
           <div className="flex justify-between text-xs text-white/40 mb-1">
-            <span>→ {tierInfo.nextTierName}</span>
+            <span>→ {tierLabel(tierInfo.nextTierName)}</span>
             <span className="tabular-nums">{liveScore} / {tierInfo.nextMilestone}</span>
           </div>
           <div className="w-full h-2 bg-white/10 rounded-full overflow-hidden">
@@ -234,14 +236,14 @@ export default function CivicPassport({ civicScore, impactSummary, issues }: Pro
       {/* ── Section 2: Impact Stats ────────────────────────────────────── */}
       <div>
         <p className="text-xs font-semibold text-slate-500 uppercase tracking-wide mb-2">
-          Your Impact
+          {t.yourImpact}
         </p>
         <div className="grid grid-cols-2 gap-2">
           {[
-            { label: "Issues Filed", value: impact.issuesFiled, icon: "📋" },
-            { label: "Issues Resolved", value: impact.issuesResolved, icon: "✅" },
-            { label: "Confirmations Given", value: impact.confirmationsGiven, icon: "👍" },
-            { label: "Ward Rank", value: myRank <= 99 ? `#${myRank}` : "—", icon: "🏅" },
+            { label: t.issuesFiled, value: impact.issuesFiled, icon: "📋" },
+            { label: t.issuesResolved, value: impact.issuesResolved, icon: "✅" },
+            { label: t.confirmationsGiven, value: impact.confirmationsGiven, icon: "👍" },
+            { label: t.wardRank, value: myRank <= 99 ? `#${myRank}` : "—", icon: "🏅" },
           ].map((stat) => (
             <div
               key={stat.label}
@@ -258,7 +260,7 @@ export default function CivicPassport({ civicScore, impactSummary, issues }: Pro
       {/* ── Section 3: Civic Badges ────────────────────────────────────── */}
       <div>
         <p className="text-xs font-semibold text-slate-500 uppercase tracking-wide mb-2">
-          Civic Badges
+          {t.civicBadges}
         </p>
         <div className="flex gap-2 overflow-x-auto pb-2">
           {badges.map((badge) => (
@@ -290,7 +292,7 @@ export default function CivicPassport({ civicScore, impactSummary, issues }: Pro
       {/* ── Section 4: Dynamic Score Breakdown ─────────────────────────── */}
       <div className="bg-gradient-to-br from-[#0F172A] to-[#1E293B] rounded-2xl p-4 text-white">
         <p className="text-xs text-white/40 uppercase tracking-wide mb-2 font-semibold">
-          Score Breakdown
+          {t.scoreBreakdown}
         </p>
         <div className="space-y-1.5">
           {impact.breakdown.map((b, i) => (
@@ -306,7 +308,7 @@ export default function CivicPassport({ civicScore, impactSummary, issues }: Pro
             </div>
           ))}
           <div className="flex items-center justify-between text-xs pt-1.5 border-t border-white/10 mt-1">
-            <span className="text-white/80 font-semibold">Total</span>
+            <span className="text-white/80 font-semibold">{t.totalLabel}</span>
             <span className="text-amber-300 font-black tabular-nums text-sm">
               {liveScore.toLocaleString()} pts
             </span>
@@ -317,7 +319,7 @@ export default function CivicPassport({ civicScore, impactSummary, issues }: Pro
       {/* ── Section 5: Leaderboard ─────────────────────────────────────── */}
       <div>
         <p className="text-xs font-semibold text-slate-500 uppercase tracking-wide mb-2">
-          {user?.wardName ? `${user.wardName.split("•")[0].trim()} Leaderboard` : "Ward Leaderboard"}
+          {user?.wardName ? `${user.wardName.split("•")[0].trim()} ${t.wardLeaderboard}` : t.wardLeaderboard}
         </p>
         <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
           {dynamicLeaderboard.map((entry, i) => (
@@ -364,7 +366,7 @@ export default function CivicPassport({ civicScore, impactSummary, issues }: Pro
       {/* ── Section 6: Redeemable Incentives ──────────────────────────── */}
       <div>
         <p className="text-xs font-semibold text-slate-500 uppercase tracking-wide mb-2">
-          Redeemable Incentives
+          {t.redeemableIncentives}
         </p>
         <div className="space-y-2">
           {REWARDS.map((reward) => {
@@ -407,12 +409,12 @@ export default function CivicPassport({ civicScore, impactSummary, issues }: Pro
                 >
                   {isRedeemed ? (
                     <span className="flex items-center gap-1">
-                      <CheckCircle2 size={11} /> Done
+                      <CheckCircle2 size={11} /> {t.doneBtn}
                     </span>
                   ) : isRedeeming ? (
                     "..."
                   ) : (
-                    "Redeem"
+                    t.redeemBtn
                   )}
                 </button>
               </div>
@@ -424,7 +426,7 @@ export default function CivicPassport({ civicScore, impactSummary, issues }: Pro
       {/* ── Section 7: Municipal Certificate ──────────────────────────── */}
       <div>
         <p className="text-xs font-semibold text-slate-500 uppercase tracking-wide mb-2">
-          Municipal Certificate
+          {t.municipalCertificate}
         </p>
 
         <div
@@ -450,7 +452,7 @@ export default function CivicPassport({ civicScore, impactSummary, issues }: Pro
             </p>
             <div className="border-t border-amber-200 my-2" />
             <p className="text-lg font-black text-slate-900 leading-tight">
-              Municipal Appreciation Certificate
+              {t.certificateTitle}
             </p>
           </div>
 
@@ -472,10 +474,10 @@ export default function CivicPassport({ civicScore, impactSummary, issues }: Pro
           {/* Stats grid */}
           <div className="grid grid-cols-2 gap-2">
             {[
-              { label: "Issues Filed", value: impact.issuesFiled },
-              { label: "Issues Resolved", value: impact.issuesResolved },
-              { label: "Civic Score", value: liveScore.toLocaleString() },
-              { label: "Tier", value: tierInfo.tier },
+              { label: t.issuesFiled, value: impact.issuesFiled },
+              { label: t.issuesResolved, value: impact.issuesResolved },
+              { label: t.civicScore, value: liveScore.toLocaleString() },
+              { label: t.tierLabel, value: tierLabel(tierInfo.tier) },
             ].map((s) => (
               <div key={s.label} className="bg-white/70 border border-amber-100 rounded-xl px-3 py-2 text-center">
                 <p className="text-sm font-black text-slate-900">{s.value}</p>
@@ -509,7 +511,7 @@ export default function CivicPassport({ civicScore, impactSummary, issues }: Pro
           onClick={() => window.print()}
           className="cert-no-print mt-2 w-full flex items-center justify-center gap-2 py-2.5 bg-amber-600 text-white rounded-xl text-sm font-semibold hover:bg-amber-700 transition-colors"
         >
-          🖨 Print / Save as PDF
+          {t.printCertificate}
         </button>
       </div>
     </div>

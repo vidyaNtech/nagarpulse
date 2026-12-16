@@ -8,6 +8,7 @@ import { useIssues } from "@/lib/issueStore";
 import { MapPin } from "@/lib/mockData";
 import { answerCivicQuestion, ChatbotReply } from "@/lib/aiChatbot";
 import { WORK_ORDER_LANGS, WorkOrderLang } from "@/lib/workOrderI18n";
+import { useLanguage } from "@/lib/languageStore";
 
 interface ChatMsg {
   id: string;
@@ -27,10 +28,20 @@ interface SpeechRecInstance extends EventTarget {
   onend: (() => void) | null;
 }
 
+function defaultSuggestionsForLang(l: WorkOrderLang): string[] {
+  if (l === "kn") return ["NGR-SHV-4102", "NGR-W24-8744", "ದುರುಪಯೋಗ ಬಿಲ್‌ಗಳನ್ನು ತೋರಿಸಿ"];
+  if (l === "hi") return ["NGR-SHV-4102", "NGR-W24-8744", "दुरुपयोग बिल दिखाएं"];
+  return [
+    "Tell me about NGR-SHV-4102",
+    "Tell me about NGR-W24-8744",
+    "Show flagged fund misuse bills",
+  ];
+}
+
 export default function NagaraPulseAssistant() {
   const { issues } = useIssues();
+  const { lang, setLang, t } = useLanguage();
   const [open, setOpen] = useState(false);
-  const [lang, setLang] = useState<WorkOrderLang>("en");
   const [input, setInput] = useState("");
   const [activeIssueId, setActiveIssueId] = useState<string | null>(null);
   const [voiceReplyOn, setVoiceReplyOn] = useState(true);
@@ -40,20 +51,31 @@ export default function NagaraPulseAssistant() {
     {
       id: "welcome",
       role: "bot",
-      text: "Namaskara! Ask me about any NagarPulse Report / Ticket ID (e.g., NGR-SHV-4102, NGR-W24-8841, or just 4102) by typing or using the mic.",
+      text: t.aiWelcomeText,
       reply: {
         text: "",
-        suggestedFollowUps: [
-          "Tell me about NGR-SHV-4102",
-          "Tell me about NGR-W24-8744",
-          "Show flagged fund misuse bills",
-        ],
+        suggestedFollowUps: defaultSuggestionsForLang(lang),
       },
     },
   ]);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const recRef = useRef<SpeechRecInstance | null>(null);
+
+  // Keep welcome message synchronized with global language switch
+  useEffect(() => {
+    setMessages((prev) =>
+      prev.map((m) =>
+        m.id === "welcome"
+          ? {
+              ...m,
+              text: t.aiWelcomeText,
+              reply: { text: "", suggestedFollowUps: defaultSuggestionsForLang(lang) },
+            }
+          : m,
+      ),
+    );
+  }, [lang, t.aiWelcomeText]);
 
   useEffect(() => {
     if (typeof window !== "undefined") {
@@ -75,8 +97,7 @@ export default function NagaraPulseAssistant() {
     (txt: string, targetLang: WorkOrderLang) => {
       if (typeof window === "undefined" || !window.speechSynthesis) return;
       window.speechSynthesis.cancel();
-      // Trim to keep spoken readout crisp
-      const clean = txt.replace(/[🚨📍⏱📸📝🤖•🔥]/g, "").slice(0, 420);
+      const clean = txt.replace(/[🚨📍⏱📸📝🤖•🔥🏷]/g, "").slice(0, 420);
       const utter = new SpeechSynthesisUtterance(clean);
       utter.lang = targetLang === "kn" ? "kn-IN" : targetLang === "hi" ? "hi-IN" : "en-IN";
       utter.rate = 0.96;
@@ -167,11 +188,11 @@ export default function NagaraPulseAssistant() {
         type="button"
         onClick={() => setOpen((o) => !o)}
         className="fixed bottom-24 lg:bottom-5 right-5 z-[8500] inline-flex items-center gap-2 px-4 py-3 rounded-full bg-gradient-to-r from-indigo-600 to-violet-600 text-white text-xs font-extrabold shadow-2xl hover:from-indigo-700 hover:to-violet-700 transition-all border border-white/20"
-        aria-label="Open NagaraPulse AI Voice & Text Assistant"
+        aria-label={t.aiAssistantTitle}
       >
         <Bot size={16} />
-        <span className="hidden sm:inline">NagaraPulse AI Assistant</span>
-        <span className="sm:hidden">AI Help</span>
+        <span className="hidden sm:inline">{t.aiAssistantTitle}</span>
+        <span className="sm:hidden">{t.aiHelpShort}</span>
       </button>
 
       {/* Floating Assistant Drawer */}
@@ -192,11 +213,11 @@ export default function NagaraPulseAssistant() {
                     <Sparkles size={15} className="text-amber-300" />
                   </div>
                   <div className="min-w-0">
-                    <p className="text-xs font-extrabold truncate">NagaraPulse AI Assistant</p>
+                    <p className="text-xs font-extrabold truncate">{t.aiAssistantTitle}</p>
                     <p className="text-[10px] text-indigo-200 truncate">
                       {activeTicket
-                        ? `Context: ${activeTicket.ticketId} (${activeTicket.wardName})`
-                        : `Live access to ${issues.length} civic reports`}
+                        ? `${activeTicket.ticketId} (${activeTicket.wardName})`
+                        : `${issues.length} ${t.liveAccessReports}`}
                     </p>
                   </div>
                 </div>
@@ -219,16 +240,16 @@ export default function NagaraPulseAssistant() {
                     type="button"
                     onClick={() => setOpen(false)}
                     className="w-7 h-7 rounded-lg bg-white/10 hover:bg-white/20 flex items-center justify-center"
-                    aria-label="Close AI assistant"
+                    aria-label={t.close}
                   >
                     <X size={14} />
                   </button>
                 </div>
               </div>
 
-              {/* Language pills */}
+              {/* Language pills — synced globally */}
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[10px] text-indigo-200 font-semibold">Voice &amp; Chat Lang:</span>
+                <span className="text-[10px] text-indigo-200 font-semibold">{t.voiceChatLang}</span>
                 <div className="flex gap-1">
                   {WORK_ORDER_LANGS.map((l) => (
                     <button
@@ -295,7 +316,7 @@ export default function NagaraPulseAssistant() {
                         onClick={() => speakText(m.text, lang)}
                         className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white border border-slate-200 text-[10px] font-semibold text-slate-500 hover:text-indigo-700"
                       >
-                        <Volume2 size={10} /> Speak
+                        <Volume2 size={10} /> {t.speakBtn}
                       </button>
                       {m.reply?.suggestedFollowUps?.map((q, idx) => (
                         <button
@@ -342,7 +363,7 @@ export default function NagaraPulseAssistant() {
                   type="text"
                   value={input}
                   onChange={(e) => setInput(e.target.value)}
-                  placeholder="Enter Ticket ID (e.g. 4102) or question…"
+                  placeholder={t.aiInputPlaceholder}
                   className="w-full pl-8 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white"
                 />
               </div>

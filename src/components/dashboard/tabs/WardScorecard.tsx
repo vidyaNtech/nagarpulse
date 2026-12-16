@@ -7,6 +7,7 @@ import {
 } from "lucide-react";
 import { MapPin as MapPinType } from "@/lib/mockData";
 import { computeWardScorecard, WardScore } from "@/lib/wardScorecard";
+import { useLanguage } from "@/lib/languageStore";
 
 interface Props {
   issues: MapPinType[];
@@ -42,6 +43,7 @@ function RankBadge({ rank }: { rank: number }) {
 }
 
 export default function WardScorecard({ issues, onFilterWard }: Props) {
+  const { t } = useLanguage();
   const [sortKey, setSortKey] = useState<SortKey>("resolutionRate");
   const [activeWard, setActiveWard] = useState<string | null>(null);
 
@@ -73,9 +75,9 @@ export default function WardScorecard({ issues, onFilterWard }: Props) {
   };
 
   const SORT_BUTTONS: { key: SortKey; label: string }[] = [
-    { key: "resolutionRate", label: "Resolution %" },
-    { key: "total",          label: "Total Issues" },
-    { key: "avgTime",        label: "Avg Time" },
+    { key: "resolutionRate", label: t.resolutionPct },
+    { key: "total",          label: t.totalIssuesSort },
+    { key: "avgTime",        label: t.avgTime },
   ];
 
   return (
@@ -84,15 +86,15 @@ export default function WardScorecard({ issues, onFilterWard }: Props) {
       <div>
         <div className="flex items-center gap-2 mb-0.5">
           <Trophy size={16} className="text-amber-500" />
-          <p className="text-sm font-bold text-slate-900">Ward Transparency Scorecard</p>
+          <p className="text-sm font-bold text-slate-900">{t.wardScorecard}</p>
         </div>
-        <p className="text-xs text-slate-500 ml-6">Live rankings based on resolution performance</p>
+        <p className="text-xs text-slate-500 ml-6">{t.scorecardSub}</p>
       </div>
 
       {/* Sort buttons */}
       <div className="flex gap-1.5 flex-wrap">
         <span className="flex items-center gap-1 text-xs text-slate-400 mr-1">
-          <Filter size={11} /> Sort:
+          <Filter size={11} /> {t.sortLabel}
         </span>
         {SORT_BUTTONS.map((btn) => (
           <button
@@ -120,7 +122,7 @@ export default function WardScorecard({ issues, onFilterWard }: Props) {
           >
             <MapPinIcon size={12} className="text-emerald-600 flex-shrink-0" />
             <p className="text-xs text-emerald-700 font-semibold flex-1">
-              Filtering map to: <span className="font-bold">{activeWard}</span>
+              {t.filteringMapTo} <span className="font-bold">{activeWard}</span>
             </p>
             <button
               onClick={() => { setActiveWard(null); onFilterWard(""); }}
@@ -188,7 +190,7 @@ export default function WardScorecard({ issues, onFilterWard }: Props) {
                   <BarChart3 size={10} className="text-slate-400" />
                   <span>
                     <span className="font-semibold text-slate-700">{ward.resolved}</span>
-                    <span className="text-slate-400">/{ward.total} resolved</span>
+                    <span className="text-slate-400">/{ward.total} {t.resolved.replace("✅ ", "")}</span>
                   </span>
                 </div>
 

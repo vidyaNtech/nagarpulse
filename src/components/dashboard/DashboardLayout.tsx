@@ -14,6 +14,7 @@ import { KARNATAKA_DISTRICTS } from "@/lib/karnatakaData";
 import { CATEGORY_CONFIG, STATUS_CONFIG, SEVERITY_CONFIG } from "@/lib/categoryConfig";
 import { useSession } from "@/lib/session";
 import { useIssues } from "@/lib/issueStore";
+import { useLanguage } from "@/lib/languageStore";
 import { applyTimeEscalations } from "@/lib/slaUtils";
 import { computeCitizenImpact } from "@/lib/civicScore";
 import {
@@ -40,13 +41,14 @@ const MAX_PANEL_WIDTH_RATIO = 0.65;
 
 export default function DashboardLayout() {
   const { user } = useSession();
+  const { t, catLabel, statusLabel, sevLabel } = useLanguage();
   const router   = useRouter();
   const {
     issues,
     lastSubmittedIssueId,
     confirmIssue,
     getUserConfirmedIds,
-    addIssueComment,
+    addComment,
     submitNewIssue,
     deleteIssue,
     citizenVerify,
@@ -61,6 +63,7 @@ export default function DashboardLayout() {
   const currentUserId = user?.mobile ? `cit_${user.mobile}` : undefined;
 
   const [proofModalIssue, setProofModal] = useState<MapPin | null>(null);
+  const [focusCommentOnOpen, setFocusCommentOnOpen] = useState(false);
   const [previewIssue, setPreviewIssue]  = useState<MapPin | null>(null);
   const [selectedIssueId, setSelectedIssueId] = useState<string | null>(null);
   const [drawerOpen, setDrawerOpen]      = useState(false);
@@ -207,13 +210,14 @@ export default function DashboardLayout() {
     setFilters((prev) => ensureIssueVisibleInFilters(prev, iss));
     setSelectedIssueId(iss.id);
     setPreviewIssue(null);
+    setFocusCommentOnOpen(true);
     setProofModal(iss);
     setFlyTarget({ lat: iss.lat, lng: iss.lng, zoom: 16, key: Date.now() });
   }, []);
 
   const handleAddComment = useCallback((id: string, text: string) => {
-    addIssueComment(id, user?.name ?? "Citizen", text);
-  }, [addIssueComment, user?.name]);
+    addComment(id, user?.name ?? "Citizen", user?.mobile, text);
+  }, [addComment, user?.name, user?.mobile]);
 
   const handleDeleteIssue = useCallback((id: string) => {
     const ok = deleteIssue(id, currentUserPhone, currentUserId);
@@ -235,9 +239,9 @@ export default function DashboardLayout() {
   }, [submitNewIssue]);
 
   const handleVerify = useCallback((id: string, reopen: boolean, rating?: number, feedback?: string) => {
-    citizenVerify(id, reopen, user?.name ?? "Citizen", rating, feedback);
+    citizenVerify(id, reopen, user?.name ?? "Citizen", rating, feedback, currentUserPhone, currentUserId);
     setProofModal(null);
-  }, [citizenVerify, user]);
+  }, [citizenVerify, user, currentUserPhone, currentUserId]);
 
   const handleDistrictFly = useCallback((districtId: string) => {
     if (districtId) {
@@ -300,7 +304,7 @@ export default function DashboardLayout() {
         {(["map", "feed"] as const).map((v) => (
           <button key={v} onClick={() => setMobileView(v)}
             className={`flex-1 py-2.5 text-sm font-semibold transition-colors ${mobileView === v ? "text-emerald-700 border-b-2 border-emerald-600" : "text-slate-500"}`}>
-            {v === "map" ? "🗺 Ward Map" : "📋 Feed & Reports"}
+            {v === "map" ? t.wardMapTab : t.feedReportsTab}
           </button>
         ))}
       </div>
@@ -341,7 +345,7 @@ export default function DashboardLayout() {
                     className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 z-[450] flex items-center gap-2 rounded-full bg-slate-900/90 text-white px-3.5 py-1.5 text-xs font-semibold shadow-lg backdrop-blur-sm border border-emerald-400/50"
                   >
                     <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping" />
-                    <span>Live on map: {livePin.ticketId}</span>
+                    <span>{t.liveOnMap} {livePin.ticketId}</span>
                     <span className="text-emerald-300">{livePin.wardName}</span>
                   </motion.div>
                 );
@@ -373,7 +377,7 @@ export default function DashboardLayout() {
             simOffset={simOffset}
             onFiltersChange={setFilters}
             onConfirm={handleConfirm}
-            onViewResolved={(iss) => setProofModal(iss)}
+            onViewResolved={(iss) => { setFocusCommentOnOpen(false); setProofModal(iss); }}
             onPinFocus={handlePinFocus}
             onDelete={handleDeleteIssue}
             collapsed={collapsed}
@@ -435,7 +439,7 @@ export default function DashboardLayout() {
                       color: STATUS_CONFIG[previewIssue.status].color,
                       background: STATUS_CONFIG[previewIssue.status].bg,
                     }}>
-                    {STATUS_CONFIG[previewIssue.status].label}
+                    {statusLabel(previewIssue.status)}
                   </span>
                 </div>
               )}
@@ -443,11 +447,11 @@ export default function DashboardLayout() {
                 <div className="flex items-center gap-1.5 mb-1.5 flex-wrap">
                   <span className="px-2 py-0.5 rounded-full text-xs font-bold"
                     style={{ color: CATEGORY_CONFIG[previewIssue.category].color, background: CATEGORY_CONFIG[previewIssue.category].bg }}>
-                    {CATEGORY_CONFIG[previewIssue.category].label}
+                    {catLabel(previewIssue.category)}
                   </span>
                   <span className="px-2 py-0.5 rounded-full text-xs font-bold"
                     style={{ color: SEVERITY_CONFIG[previewIssue.severity].color, background: SEVERITY_CONFIG[previewIssue.severity].bg }}>
-                    {SEVERITY_CONFIG[previewIssue.severity].label}
+                    {sevLabel(previewIssue.severity)}
                   </span>
                 </div>
                 <p className="text-sm font-bold text-slate-900 leading-snug mb-0.5">{previewIssue.title}</p>
@@ -455,15 +459,16 @@ export default function DashboardLayout() {
                 <div className="flex gap-2">
                   <button onClick={() => setPreviewIssue(null)}
                     className="flex-1 py-2 bg-slate-100 text-slate-600 rounded-xl text-xs font-semibold hover:bg-slate-200 transition-colors">
-                    Dismiss
+                    {t.dismiss}
                   </button>
                   <button
                     onClick={() => {
+                      setFocusCommentOnOpen(false);
                       setProofModal(previewIssue);
                       setPreviewIssue(null);
                     }}
                     className="flex-1 py-2 bg-emerald-600 text-white rounded-xl text-xs font-bold hover:bg-emerald-700 transition-colors">
-                    View Full Report
+                    {t.viewFullReport}
                   </button>
                 </div>
               </div>
@@ -478,7 +483,8 @@ export default function DashboardLayout() {
             issue={displayIssues.find((i) => i.id === proofModalIssue.id) ?? proofModalIssue}
             currentUserPhone={currentUserPhone}
             currentUserId={currentUserId}
-            onClose={() => setProofModal(null)}
+            focusComment={focusCommentOnOpen}
+            onClose={() => { setProofModal(null); setFocusCommentOnOpen(false); }}
             onVerify={handleVerify}
             onDelete={handleDeleteIssue}
             onAddComment={handleAddComment}

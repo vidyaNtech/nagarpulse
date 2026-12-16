@@ -4,7 +4,7 @@ import React, {
 } from "react";
 import {
   MapPin, MOCK_ISSUES, SUBORDINATES,
-  IssueCategory, IssuePriority, IssueStatus, Subordinate, FieldDepartment,
+  IssueCategory, IssuePriority, IssueStatus, Subordinate, FieldDepartment, AiIssueAnalysis,
 } from "./mockData";
 import { KARNATAKA_DISTRICTS } from "./karnatakaData";
 import { REAL_TEST_PHONES, sanitizeTenDigitMobile } from "./officialRoster";
@@ -78,7 +78,7 @@ export function buildDispatchMessage(
     | "aiBudgetInr"
     | "aiPermanentFix"
     | "dispatchLang"
-  >,
+  > & { aiAnalysis?: AiIssueAnalysis },
   fullLink: string,
   langOverride?: WorkOrderLang,
 ): string {
@@ -91,8 +91,15 @@ export function buildDispatchMessage(
 
 const STORAGE_ISSUES_KEY = "nagarpulse_issues_v3";
 const STORAGE_DISPATCHES_KEY = "nagarpulse_dispatches_v2";
+const STORAGE_ACTIVE_TOKENS_KEY = "nagarpulse_dispatch_tokens_v1";
 const STORAGE_STAFF_KEY = "nagarpulse_ward_staff_v2";
 const STORAGE_USER_CONFIRMS_KEY = "nagarpulse_user_confirms_v2";
+
+export interface StoredDispatchTokenEntry {
+  token: string;
+  ticketId: string;
+  issuedAt: string;
+}
 
 export interface UpsertWardSubordinateInput {
   districtId: string;
@@ -132,6 +139,11 @@ function makeDispatchToken(): string {
 const SEED_TOKENS: Record<string, string> = {
   "1": "np_demo_w24_8841",
   "2": "np_demo_w24_8792",
+};
+
+const SEEDED_ACTIVE_TOKENS: Record<string, StoredDispatchTokenEntry> = {
+  "NGR-W24-8841": { token: "np_demo_w24_8841", ticketId: "#NGR-W24-8841", issuedAt: new Date().toISOString() },
+  "NGR-W24-8792": { token: "np_demo_w24_8792", ticketId: "#NGR-W24-8792", issuedAt: new Date().toISOString() },
 };
 
 function buildDefaultWardSubordinates(): Subordinate[] {
@@ -274,6 +286,7 @@ interface IssueCtx {
   getStaffActiveCount: (empId: string) => number;
   getStaffRating: (staff: Subordinate) => number;
   dispatches: FieldDispatchRecord[];
+  activeTokens: Record<string, StoredDispatchTokenEntry>;
   latestDispatch: FieldDispatchRecord | null;
   clearLatestDispatch: () => void;
   updateDispatchDelivery: (dispatchId: string, simulated: boolean, message: string) => void;
@@ -281,11 +294,20 @@ interface IssueCtx {
   clearLastSubmittedIssue: () => void;
   confirmIssue: (id: string, userKey?: string) => void;
   getUserConfirmedIds: (userKey?: string) => string[];
-  addIssueComment: (id: string, authorName: string, text: string) => void;
+  addComment: (ticketIdOrId: string, authorName: string, authorPhone: string | undefined, text: string) => void;
+  addIssueComment: (id: string, authorName: string, text: string, authorPhone?: string) => void;
   submitNewIssue: (issue: MapPin) => MapPin;
   deleteIssue: (id: string, requesterPhone?: string, requesterId?: string) => boolean;
   refreshAiAnalysis: (id: string) => void;
-  citizenVerify: (id: string, reopen: boolean, citizenName: string, rating?: number, feedback?: string) => void;
+  citizenVerify: (
+    id: string,
+    reopen: boolean,
+    citizenName: string,
+    rating?: number,
+    feedback?: string,
+    requesterPhone?: string,
+    requesterId?: string,
+  ) => void;
   assignIssue: (
     id: string,
     sub: Subordinate,
@@ -324,6 +346,7 @@ const Ctx = createContext<IssueCtx>({
   getStaffActiveCount: () => 0,
   getStaffRating: (s) => s.rating,
   dispatches: SEEDED_DISPATCHES,
+  activeTokens: SEEDED_ACTIVE_TOKENS,
   latestDispatch: null,
   clearLatestDispatch: () => {},
   updateDispatchDelivery: () => {},
@@ -331,6 +354,7 @@ const Ctx = createContext<IssueCtx>({
   clearLastSubmittedIssue: () => {},
   confirmIssue: () => {},
   getUserConfirmedIds: () => [],
+  addComment: () => {},
   addIssueComment: () => {},
   submitNewIssue: (issue) => issue,
   deleteIssue: () => false,
@@ -351,6 +375,7 @@ export function IssueProvider({ children }: { children: ReactNode }) {
   const [issues, setIssues] = useState<MapPin[]>(SEEDED_MOCK_ISSUES);
   const [fieldStaff, setFieldStaff] = useState<Subordinate[]>(ALL_DEFAULT_SUBORDINATES);
   const [dispatches, setDispatches] = useState<FieldDispatchRecord[]>(SEEDED_DISPATCHES);
+  const [activeTokens, setActiveTokens] = useState<Record<string, StoredDispatchTokenEntry>>(SEEDED_ACTIVE_TOKENS);
   const [userConfirms, setUserConfirms] = useState<Record<string, string[]>>({});
   const [latestDispatch, setLatestDispatch] = useState<FieldDispatchRecord | null>(null);
   const [lastSubmittedIssueId, setLastSubmittedIssueId] = useState<string | null>(null);
@@ -361,11 +386,13 @@ export function IssueProvider({ children }: { children: ReactNode }) {
   fieldStaffRef.current = fieldStaff;
   const dispatchesRef = useRef<FieldDispatchRecord[]>(dispatches);
   dispatchesRef.current = dispatches;
+  const activeTokensRef = useRef<Record<string, StoredDispatchTokenEntry>>(activeTokens);
+  activeTokensRef.current = activeTokens;
   const userConfirmsRef = useRef<Record<string, string[]>>(userConfirms);
   userConfirmsRef.current = userConfirms;
   const hydratedRef = useRef(false);
   const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const { addNotification } = useNotifications();
+  const { addNotification, removeNotificationsForIssue } = useNotifications();
 
   // Hydrate shared state from localStorage so magic links opened in new tabs work seamlessly
   useEffect(() => {
@@ -375,9 +402,24 @@ export function IssueProvider({ children }: { children: ReactNode }) {
       if (savedIssues) {
         const parsed = JSON.parse(savedIssues) as MapPin[];
         if (Array.isArray(parsed) && parsed.length > 0) {
-          const parsedIds = new Set(parsed.map((i) => i.id));
+          // Ensure seed_comm_* mock issues never retain colliding demo/real test phones from older caches
+          const sanitizedParsed = parsed.map((item) => {
+            if (item.reporterId?.startsWith("seed_comm_")) {
+              const seedMatch = SEEDED_MOCK_ISSUES.find((s) => s.id === item.id);
+              if (seedMatch) {
+                return {
+                  ...item,
+                  reportedByMobile: seedMatch.reportedByMobile,
+                  reporterPhone: seedMatch.reporterPhone,
+                  isMine: false,
+                };
+              }
+            }
+            return item;
+          });
+          const parsedIds = new Set(sanitizedParsed.map((i) => i.id));
           const missingSeeds = SEEDED_MOCK_ISSUES.filter((s) => !parsedIds.has(s.id));
-          const merged = [...parsed, ...missingSeeds];
+          const merged = [...sanitizedParsed, ...missingSeeds];
           issuesRef.current = merged;
           setIssues(merged);
         }
@@ -399,6 +441,15 @@ export function IssueProvider({ children }: { children: ReactNode }) {
         if (Array.isArray(parsedD) && parsedD.length > 0) {
           dispatchesRef.current = parsedD;
           setDispatches(parsedD);
+        }
+      }
+      const savedTokens = window.localStorage.getItem(STORAGE_ACTIVE_TOKENS_KEY);
+      if (savedTokens) {
+        const parsedT = JSON.parse(savedTokens) as Record<string, StoredDispatchTokenEntry>;
+        if (parsedT && typeof parsedT === "object") {
+          const mergedT = { ...SEEDED_ACTIVE_TOKENS, ...parsedT };
+          activeTokensRef.current = mergedT;
+          setActiveTokens(mergedT);
         }
       }
       const savedConfirms = window.localStorage.getItem(STORAGE_USER_CONFIRMS_KEY);
@@ -438,6 +489,12 @@ export function IssueProvider({ children }: { children: ReactNode }) {
             dispatchesRef.current = parsedD;
             setDispatches(parsedD);
           }
+        } else if (e.key === STORAGE_ACTIVE_TOKENS_KEY) {
+          const parsedT = JSON.parse(e.newValue) as Record<string, StoredDispatchTokenEntry>;
+          if (parsedT && typeof parsedT === "object") {
+            activeTokensRef.current = parsedT;
+            setActiveTokens(parsedT);
+          }
         } else if (e.key === STORAGE_USER_CONFIRMS_KEY) {
           const parsedC = JSON.parse(e.newValue) as Record<string, string[]>;
           if (parsedC && typeof parsedC === "object") {
@@ -459,11 +516,12 @@ export function IssueProvider({ children }: { children: ReactNode }) {
       window.localStorage.setItem(STORAGE_ISSUES_KEY, JSON.stringify(issues));
       window.localStorage.setItem(STORAGE_STAFF_KEY, JSON.stringify(fieldStaff));
       window.localStorage.setItem(STORAGE_DISPATCHES_KEY, JSON.stringify(dispatches));
+      window.localStorage.setItem(STORAGE_ACTIVE_TOKENS_KEY, JSON.stringify(activeTokens));
       window.localStorage.setItem(STORAGE_USER_CONFIRMS_KEY, JSON.stringify(userConfirms));
     } catch {
       // Ignore quota errors
     }
-  }, [issues, fieldStaff, dispatches, userConfirms]);
+  }, [issues, fieldStaff, dispatches, activeTokens, userConfirms]);
 
   useEffect(() => {
     return () => {
@@ -576,10 +634,10 @@ export function IssueProvider({ children }: { children: ReactNode }) {
       setUserConfirms(nextConfirms);
     }
 
-    setIssues((prev) => prev.map((iss) => {
+    const nextIssues = issuesRef.current.map((iss) => {
       if (iss.id !== id) return iss;
       const count = iss.confirmations + 1;
-      const esc   = getEscalatedPriority(count, iss.priority ?? "normal");
+      const esc = getEscalatedPriority(count, iss.priority ?? "normal");
       const histNote = esc ? `Community-escalated to ${esc} (${count} confirmations)` : undefined;
       return {
         ...iss,
@@ -590,7 +648,9 @@ export function IssueProvider({ children }: { children: ReactNode }) {
           ...(histNote ? [{ at: new Date().toISOString(), by: "System", role: "authority" as const, action: histNote }] : []),
         ],
       };
-    }));
+    });
+    issuesRef.current = nextIssues;
+    setIssues(nextIssues);
   }, []);
 
   const getUserConfirmedIds = useCallback((userKey?: string) => {
@@ -598,18 +658,30 @@ export function IssueProvider({ children }: { children: ReactNode }) {
     return userConfirms[userKey] ?? [];
   }, [userConfirms]);
 
-  const addIssueComment = useCallback((id: string, authorName: string, text: string) => {
+  const addComment = useCallback((
+    ticketIdOrId: string,
+    authorName: string,
+    authorPhone: string | undefined,
+    text: string,
+  ) => {
     const clean = text.trim();
     if (!clean) return;
+    const cleanTarget = ticketIdOrId.trim().toLowerCase();
+    const cleanTargetNoHash = cleanTarget.replace(/^#/, "");
     const nowIso = new Date().toISOString();
     const comment = {
       id: `cmt_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       at: nowIso,
       by: authorName.trim() || "Citizen",
+      authorPhone: authorPhone?.trim() || undefined,
       text: clean,
     };
     const nextIssues = issuesRef.current.map((iss) => {
-      if (iss.id !== id) return iss;
+      const matches =
+        iss.id.toLowerCase() === cleanTarget ||
+        iss.ticketId.toLowerCase() === cleanTarget ||
+        iss.ticketId.replace(/^#/, "").toLowerCase() === cleanTargetNoHash;
+      if (!matches) return iss;
       return {
         ...iss,
         comments: [...(iss.comments ?? []), comment],
@@ -619,6 +691,15 @@ export function IssueProvider({ children }: { children: ReactNode }) {
     issuesRef.current = nextIssues;
     setIssues(nextIssues);
   }, []);
+
+  const addIssueComment = useCallback((
+    id: string,
+    authorName: string,
+    text: string,
+    authorPhone?: string,
+  ) => {
+    addComment(id, authorName, authorPhone, text);
+  }, [addComment]);
 
   const submitNewIssue = useCallback((issue: MapPin): MapPin => {
     const normalized = normalizeNewIssue(issue, issuesRef.current);
@@ -649,9 +730,20 @@ export function IssueProvider({ children }: { children: ReactNode }) {
     const nextDispatches = dispatchesRef.current.filter((d) => d.issueId !== id);
     dispatchesRef.current = nextDispatches;
     setDispatches(nextDispatches);
+
+    const slugKey = ticketSlug(target.ticketId).toUpperCase();
+    if (activeTokensRef.current[slugKey]) {
+      const nextTokens = { ...activeTokensRef.current };
+      delete nextTokens[slugKey];
+      activeTokensRef.current = nextTokens;
+      setActiveTokens(nextTokens);
+    }
+
+    removeNotificationsForIssue(id);
     setLatestDispatch((curr) => (curr?.issueId === id ? null : curr));
+    setLastSubmittedIssueId((curr) => (curr === id ? null : curr));
     return true;
-  }, []);
+  }, [removeNotificationsForIssue]);
 
   const refreshAiAnalysis = useCallback((id: string) => {
     const nextIssues = issuesRef.current.map((iss) =>
@@ -664,10 +756,14 @@ export function IssueProvider({ children }: { children: ReactNode }) {
   const citizenVerify = useCallback((
     id: string, reopen: boolean, citizenName: string,
     rating?: number, feedback?: string,
+    requesterPhone?: string, requesterId?: string,
   ) => {
     const target = issuesRef.current.find((i) => i.id === id);
-    // Strict Triple-Sign-Off Gate: Citizen closure unlocks ONLY after Stage 2 (pending_approval) with afterImage
+    // Strict Triple-Sign-Off Gate: Citizen closure unlocks ONLY after Stage 2 (pending_approval) with afterImage + owner match
     if (!target || target.status !== "pending_approval" || !target.afterImage?.trim()) return;
+    if ((requesterPhone || requesterId) && !isIssueOwnedByUser(target, requesterPhone, requesterId)) {
+      return;
+    }
 
     const nowIso = new Date().toISOString();
     const nextIssues = issuesRef.current.map((iss) => {
@@ -735,6 +831,7 @@ export function IssueProvider({ children }: { children: ReactNode }) {
       deadline,
       instructions: instructions?.trim() || undefined,
       lang,
+      issuedAt: nowIso,
       ts: nowMs,
     });
     const magicLink = buildMagicLink(target.ticketId, token);
@@ -803,6 +900,15 @@ export function IssueProvider({ children }: { children: ReactNode }) {
     const nextDispatches = [record, ...dispatchesRef.current.filter((d) => d.issueId !== id)];
     dispatchesRef.current = nextDispatches;
     setDispatches(nextDispatches);
+
+    const slugKey = ticketSlug(target.ticketId).toUpperCase();
+    const nextTokens = {
+      ...activeTokensRef.current,
+      [slugKey]: { token, ticketId: target.ticketId, issuedAt: nowIso },
+    };
+    activeTokensRef.current = nextTokens;
+    setActiveTokens(nextTokens);
+
     setLatestDispatch(record);
 
     notify(target, "assigned", sub.name);
@@ -811,7 +917,7 @@ export function IssueProvider({ children }: { children: ReactNode }) {
 
   const approveProof = useCallback((id: string, authority: string | OfficerStamp) => {
     const target = issuesRef.current.find((i) => i.id === id);
-    if (!target || !target.afterImage?.trim()) return;
+    if (!target || target.status !== "proof_uploaded" || !target.afterImage?.trim()) return;
     const stamp = normalizeStamp(authority);
     const nowIso = new Date().toISOString();
     const nextIssues = issuesRef.current.map((iss) => {
@@ -840,7 +946,7 @@ export function IssueProvider({ children }: { children: ReactNode }) {
   const rejectProof = useCallback((id: string, note: string, authority: string | OfficerStamp) => {
     const target = issuesRef.current.find((i) => i.id === id);
     const stamp = normalizeStamp(authority);
-    setIssues((prev) => prev.map((iss) => {
+    const nextIssues = issuesRef.current.map((iss) => {
       if (iss.id !== id) return iss;
       return {
         ...iss,
@@ -850,14 +956,16 @@ export function IssueProvider({ children }: { children: ReactNode }) {
         history: appendHistory(iss, stamp, "authority",
           `Proof rejected by ${formatStampLabel(stamp)} — sent back for rework`, note),
       };
-    }));
+    });
+    issuesRef.current = nextIssues;
+    setIssues(nextIssues);
     if (target) notify(target, "reopened");
   }, [notify]);
 
   const acknowledgeIssue = useCallback((id: string, officer: string | OfficerStamp, eta?: string) => {
     const target = issuesRef.current.find((i) => i.id === id);
     const stamp = normalizeStamp(officer);
-    setIssues((prev) => prev.map((iss) => {
+    const nextIssues = issuesRef.current.map((iss) => {
       if (iss.id !== id) return iss;
       return {
         ...iss,
@@ -866,7 +974,9 @@ export function IssueProvider({ children }: { children: ReactNode }) {
         history: appendHistory(iss, stamp, "subordinate",
           `Acknowledged via mobile field link by ${formatStampLabel(stamp)}${eta ? ` · ETA: ${eta}` : ""}`),
       };
-    }));
+    });
+    issuesRef.current = nextIssues;
+    setIssues(nextIssues);
     if (target) notify(target, "work_in_progress");
   }, [notify]);
 
@@ -901,7 +1011,12 @@ export function IssueProvider({ children }: { children: ReactNode }) {
       const validClaim = typeof claimedExpenseInr === "number" && Number.isFinite(claimedExpenseInr) && claimedExpenseInr > 0
         ? Math.round(claimedExpenseInr)
         : iss.claimedExpenseInr;
-      const updatedAudit = evaluateFundMisuse(baseAi.estimatedTotalCostInr, validClaim);
+      const updatedAudit = evaluateFundMisuse(baseAi.estimatedTotalCostInr, validClaim, {
+        issueId: iss.id,
+        expenseBillNote: expenseBillNote?.trim() || iss.expenseBillNote,
+        afterImage,
+        allIssues: issuesRef.current,
+      });
 
       return {
         ...iss,
@@ -1106,7 +1221,20 @@ export function IssueProvider({ children }: { children: ReactNode }) {
 
   const registerTokenIssue = useCallback((token: string, expectedSlug: string): MapPin | null => {
     const payload = parseDispatchToken(token, expectedSlug);
+    const cleanSlugKey = decodeURIComponent(expectedSlug).replace(/^#/, "").trim().toUpperCase();
+    const persistedEntry = activeTokensRef.current[cleanSlugKey];
     if (!payload) return null;
+
+    const issuedAtIso = payload.issuedAt ?? new Date(payload.ts).toISOString();
+    if (!persistedEntry || persistedEntry.token !== token) {
+      const nextTokens = {
+        ...activeTokensRef.current,
+        [cleanSlugKey]: { token, ticketId: payload.ticketId, issuedAt: issuedAtIso },
+      };
+      activeTokensRef.current = nextTokens;
+      setActiveTokens(nextTokens);
+    }
+
     const existing = findIssueBySlug(expectedSlug);
     if (existing) {
       if (existing.dispatchToken !== token) {
@@ -1197,9 +1325,9 @@ export function IssueProvider({ children }: { children: ReactNode }) {
         status: "work_in_progress",
         confirmations: 8,
         reportedBy: "Citizen Reporter",
-        reportedByMobile: REAL_TEST_PHONES[0],
+        reportedByMobile: "9000000101",
         reporterId: "seed_comm_1",
-        reporterPhone: REAL_TEST_PHONES[0],
+        reporterPhone: "9000000101",
         reportedAt: new Date(now - 36 * 3_600_000).toISOString(),
         description: `Road surface damage reported by residents near ${ward.name}.`,
         x: 360,
@@ -1228,9 +1356,9 @@ export function IssueProvider({ children }: { children: ReactNode }) {
         status: "submitted",
         confirmations: 4,
         reportedBy: "Local Resident",
-        reportedByMobile: REAL_TEST_PHONES[1],
+        reportedByMobile: "9000000102",
         reporterId: "seed_comm_2",
-        reporterPhone: REAL_TEST_PHONES[1],
+        reporterPhone: "9000000102",
         reportedAt: new Date(now - 12 * 3_600_000).toISOString(),
         description: `LED pole offline along the main pedestrian stretch.`,
         x: 440,
@@ -1259,9 +1387,9 @@ export function IssueProvider({ children }: { children: ReactNode }) {
       isHydrated, issues, fieldStaff, getSubordinateForWard, upsertWardSubordinate,
       enrollFieldStaff, toggleFieldStaffStatus,
       getStaffActiveCount, getStaffRating,
-      dispatches, latestDispatch, clearLatestDispatch, updateDispatchDelivery,
+      dispatches, activeTokens, latestDispatch, clearLatestDispatch, updateDispatchDelivery,
       lastSubmittedIssueId, clearLastSubmittedIssue,
-      confirmIssue, getUserConfirmedIds, addIssueComment, submitNewIssue, deleteIssue, refreshAiAnalysis,
+      confirmIssue, getUserConfirmedIds, addComment, addIssueComment, submitNewIssue, deleteIssue, refreshAiAnalysis,
       citizenVerify, assignIssue, approveProof, rejectProof,
       acknowledgeIssue, submitProof, registerTokenIssue, findIssueBySlug, ensureCitySeedIssues,
     }}>

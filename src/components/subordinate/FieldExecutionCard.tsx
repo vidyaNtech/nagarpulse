@@ -5,23 +5,25 @@ import Link from "next/link";
 import { motion } from "framer-motion";
 import {
   MapPin as MapPinIcon, Camera, Upload, Navigation, CheckCircle2,
-  Loader2, Shield, Clock, AlertTriangle, Play, ArrowLeft, Smartphone,
-  FileText, ExternalLink, Lock, IndianRupee, Languages,
+  Loader2, Shield, Clock, AlertTriangle, Play, ArrowLeft,
+  FileText, ExternalLink, Lock, IndianRupee, Languages, FileDown, Smartphone,
 } from "lucide-react";
 import { MapPin as MapPinType } from "@/lib/mockData";
 import { useIssues, FieldDispatchRecord, OfficerStamp } from "@/lib/issueStore";
 import { CATEGORY_CONFIG, STATUS_CONFIG, SEVERITY_CONFIG } from "@/lib/categoryConfig";
 import { checkGeoFence } from "@/lib/slaUtils";
 import { maskMobile, REAL_TEST_PHONES } from "@/lib/officialRoster";
+import { readImageFileAsDataUrl } from "@/lib/issueUtils";
 import { analyzeCivicIssueWithAI, evaluateFundMisuse } from "@/lib/aiAnalyzer";
 import {
   WORK_ORDER_LANGS,
-  WorkOrderLang,
   CATEGORY_I18N,
   STATUS_I18N,
   getWorkOrderCopy,
   translateProblemSummary,
 } from "@/lib/workOrderI18n";
+import { useLanguage } from "@/lib/languageStore";
+import { buildWorkOrderPdfInputFromIssue, downloadWorkOrderPdf } from "@/lib/workOrderPdf";
 import AiAnalysisCard from "@/components/AiAnalysisCard";
 import GeoVerifyBadge from "@/components/GeoVerifyBadge";
 import SlaCountdown from "@/components/SlaCountdown";
@@ -48,11 +50,12 @@ interface Props {
 }
 
 export default function FieldExecutionCard({ issue, dispatchRecord }: Props) {
-  const { acknowledgeIssue, submitProof } = useIssues();
+  const { issues, acknowledgeIssue, submitProof } = useIssues();
+  const { lang: woLang, setLang: setWoLang, t, sevLabel } = useLanguage();
 
   const [afterImg, setAfterImg] = useState(issue.afterImage ?? "");
   const [notes, setNotes] = useState(issue.fieldNotes ?? "");
-  const [woLang, setWoLang] = useState<WorkOrderLang>(dispatchRecord?.dispatchLang ?? "en");
+  const [downloadingPdf, setDownloadingPdf] = useState(false);
   const [expenseInput, setExpenseInput] = useState(
     issue.claimedExpenseInr ? String(issue.claimedExpenseInr) : "",
   );
@@ -95,7 +98,12 @@ export default function FieldExecutionCard({ issue, dispatchRecord }: Props) {
       confirmations: issue.confirmations,
     });
   const parsedExpense = expenseInput.trim() ? Number(expenseInput) : undefined;
-  const liveAudit = evaluateFundMisuse(baseAi.estimatedTotalCostInr, parsedExpense);
+  const liveAudit = evaluateFundMisuse(baseAi.estimatedTotalCostInr, parsedExpense, {
+    issueId: issue.id,
+    expenseBillNote: billNote.trim() || undefined,
+    afterImage: afterImg || undefined,
+    allIssues: issues,
+  });
   const liveAi = { ...baseAi, fundMisuseAudit: liveAudit };
   const authorityBy = dispatchRecord?.authorityName ?? issue.assignedBy ?? "Ward Authority";
   const authorityId = dispatchRecord?.authorityEmpId ?? issue.assignedById;
@@ -113,9 +121,15 @@ export default function FieldExecutionCard({ issue, dispatchRecord }: Props) {
   const localizedStatus = STATUS_I18N[issue.status]?.[woLang] ?? statCfg.label;
   const mapFilters: MapFilters = { status: "all", category: "", search: "", ward: "" };
 
-  const handleFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) setAfterImg(URL.createObjectURL(file));
+    if (!file) return;
+    try {
+      const dataUrl = await readImageFileAsDataUrl(file);
+      if (dataUrl) setAfterImg(dataUrl);
+    } catch {
+      // ignore failed read
+    }
   };
 
   const handleVerifyGeo = () => {
@@ -173,16 +187,39 @@ export default function FieldExecutionCard({ issue, dispatchRecord }: Props) {
     <div className="min-h-screen bg-slate-100 py-4 px-3 sm:px-6">
       <div className="max-w-lg mx-auto space-y-4">
         {/* Top bar */}
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center justify-between gap-2 flex-wrap">
           <Link
             href="/"
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 shadow-sm transition-colors"
           >
-            <ArrowLeft size={13} /> Back to Portal
+            <ArrowLeft size={13} /> {t.backToPortal}
           </Link>
-          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-100 border border-emerald-200 text-emerald-800 text-[11px] font-bold">
-            <Lock size={11} /> 1-Tap Magic-Link Task · No Login Needed
-          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={downloadingPdf}
+              onClick={async () => {
+                setDownloadingPdf(true);
+                try {
+                  await downloadWorkOrderPdf(
+                    buildWorkOrderPdfInputFromIssue(
+                      issue,
+                      woLang,
+                      dispatchRecord?.magicLink,
+                    ),
+                  );
+                } finally {
+                  setDownloadingPdf(false);
+                }
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white text-xs font-bold shadow-sm transition-colors"
+            >
+              <FileDown size={13} /> 📄 {t.downloadWorkOrderPdf}
+            </button>
+            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-100 border border-emerald-200 text-emerald-800 text-[11px] font-bold">
+              <Lock size={11} /> {t.magicLinkBadge}
+            </span>
+          </div>
         </div>
 
         {/* Mobile Field Execution Card */}
@@ -241,7 +278,7 @@ export default function FieldExecutionCard({ issue, dispatchRecord }: Props) {
                   )}
                 </p>
                 <p className="text-[11px] text-slate-300">
-                  Assigned by {authorityBy}
+                  {copy.issuedBy}: {authorityBy}
                   {authorityId ? ` [${authorityId}]` : ""}
                 </p>
               </div>
@@ -265,7 +302,7 @@ export default function FieldExecutionCard({ issue, dispatchRecord }: Props) {
                   className="px-2.5 py-0.5 rounded-full text-xs font-bold"
                   style={{ color: sevCfg.color, background: sevCfg.bg }}
                 >
-                  {sevCfg.label}
+                  {sevLabel(issue.severity)}
                 </span>
                 {issue.deadline && (
                   <span className="ml-auto text-xs text-slate-500 flex items-center gap-1 font-semibold">
@@ -299,7 +336,7 @@ export default function FieldExecutionCard({ issue, dispatchRecord }: Props) {
               <div className="bg-red-50 border border-red-200 rounded-2xl p-3.5 flex items-start gap-2">
                 <AlertTriangle size={14} className="text-red-600 flex-shrink-0 mt-0.5" />
                 <div>
-                  <p className="text-xs font-bold text-red-800">Rework Required</p>
+                  <p className="text-xs font-bold text-red-800">{t.reworkRequired}</p>
                   <p className="text-xs text-red-700 mt-0.5">{issue.rejectionNote}</p>
                 </div>
               </div>
@@ -309,14 +346,14 @@ export default function FieldExecutionCard({ issue, dispatchRecord }: Props) {
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1.5">
                 <p className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">
-                  Reported Photo (Before)
+                  {copy.beforePhoto}
                 </p>
                 <div className="relative h-36 rounded-2xl overflow-hidden border border-slate-200 bg-slate-100">
                   {issue.beforeImage ? (
                     <img src={issue.beforeImage} alt="Before" className="w-full h-full object-cover" />
                   ) : (
                     <div className="h-full flex items-center justify-center text-xs text-slate-400">
-                      No photo attached
+                      {t.noPhotoUploaded}
                     </div>
                   )}
                   <span className="absolute top-2 left-2 px-2 py-0.5 rounded-full bg-red-600 text-white text-[10px] font-bold">
@@ -327,7 +364,7 @@ export default function FieldExecutionCard({ issue, dispatchRecord }: Props) {
 
               <div className="space-y-1.5">
                 <p className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">
-                  Exact Location Pin
+                  {t.exactLocationPin}
                 </p>
                 <div className="relative h-36 rounded-2xl overflow-hidden border border-slate-200">
                   <LeafletMap
@@ -352,7 +389,7 @@ export default function FieldExecutionCard({ issue, dispatchRecord }: Props) {
                 rel="noreferrer"
                 className="text-blue-600 font-bold hover:underline flex items-center gap-1 flex-shrink-0"
               >
-                Navigate <ExternalLink size={10} />
+                {t.navigateMaps} <ExternalLink size={10} />
               </a>
             </div>
 
@@ -374,13 +411,13 @@ export default function FieldExecutionCard({ issue, dispatchRecord }: Props) {
                     href="/dashboard"
                     className="flex-1 py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition-colors text-center"
                   >
-                    Open Dashboard View
+                    {t.openDashboardView}
                   </Link>
                   <Link
                     href="/"
                     className="flex-1 py-2.5 px-4 rounded-xl bg-white border border-emerald-300 text-emerald-800 text-xs font-bold hover:bg-emerald-100 transition-colors text-center"
                   >
-                    Back to Citizen / Authority Login
+                    {t.backToLogin}
                   </Link>
                 </div>
               </div>
@@ -396,11 +433,11 @@ export default function FieldExecutionCard({ issue, dispatchRecord }: Props) {
                   >
                     {acking ? (
                       <>
-                        <Loader2 size={14} className="animate-spin" /> Marking Work In Progress…
+                        <Loader2 size={14} className="animate-spin" /> {t.markingWorkInProgress}
                       </>
                     ) : (
                       <>
-                        <Play size={14} /> Tap to Mark &ldquo;Work In Progress&rdquo;
+                        <Play size={14} /> {t.markWorkInProgressBtn}
                       </>
                     )}
                   </button>
@@ -409,7 +446,7 @@ export default function FieldExecutionCard({ issue, dispatchRecord }: Props) {
                 {/* After Completion Photo */}
                 <div className="space-y-2">
                   <p className="text-xs font-bold text-slate-600 uppercase tracking-wide">
-                    1. After Completion Photo <span className="text-red-500">*</span>
+                    {copy.afterPhotoLabel} <span className="text-red-500">*</span>
                   </p>
                   {afterImg ? (
                     <div className="relative h-40 rounded-2xl overflow-hidden border-2 border-emerald-400">
@@ -422,7 +459,7 @@ export default function FieldExecutionCard({ issue, dispatchRecord }: Props) {
                         onClick={() => setAfterImg("")}
                         className="absolute top-2 right-2 px-2.5 py-1 rounded-full bg-black/60 text-white text-[11px] font-semibold hover:bg-black/80"
                       >
-                        Change
+                        {t.uploadPhoto}
                       </button>
                     </div>
                   ) : (
@@ -433,14 +470,14 @@ export default function FieldExecutionCard({ issue, dispatchRecord }: Props) {
                           onClick={() => setAfterImg(DEMO_AFTERS[0])}
                           className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 transition-colors"
                         >
-                          <Camera size={14} /> Quick Camera (Demo)
+                          <Camera size={14} /> {t.quickCameraDemo}
                         </button>
                         <button
                           type="button"
                           onClick={() => fileRef.current?.click()}
                           className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white border border-slate-200 text-slate-700 text-xs font-bold hover:bg-slate-100 transition-colors"
                         >
-                          <Upload size={14} /> Upload Photo
+                          <Upload size={14} /> {t.uploadPhoto}
                         </button>
                         <input
                           ref={fileRef}
@@ -470,7 +507,7 @@ export default function FieldExecutionCard({ issue, dispatchRecord }: Props) {
                 {/* GPS Geo-Fence Proximity */}
                 <div className="space-y-2">
                   <p className="text-xs font-bold text-slate-600 uppercase tracking-wide">
-                    2. GPS Geo-Fence Proximity
+                    {copy.gpsCheckLabel}
                   </p>
                   {geoResult ? (
                     <div className="space-y-1.5">
@@ -490,11 +527,11 @@ export default function FieldExecutionCard({ issue, dispatchRecord }: Props) {
                     >
                       {locating ? (
                         <>
-                          <Loader2 size={14} className="animate-spin" /> Checking GPS proximity…
+                          <Loader2 size={14} className="animate-spin" /> {t.checkingGeoFence}
                         </>
                       ) : (
                         <>
-                          <Navigation size={14} /> Verify GPS Geo-Fence Proximity
+                          <Navigation size={14} /> {t.verifyGeoFenceBtn}
                         </>
                       )}
                     </button>
@@ -504,13 +541,13 @@ export default function FieldExecutionCard({ issue, dispatchRecord }: Props) {
                 {/* Brief Field Notes */}
                 <div className="space-y-1.5">
                   <label className="block text-xs font-bold text-slate-600 uppercase tracking-wide flex items-center gap-1.5">
-                    <FileText size={12} /> 3. Brief Field Notes <span className="text-red-500">*</span>
+                    <FileText size={12} /> {copy.fieldNotesLabel} <span className="text-red-500">*</span>
                   </label>
                   <textarea
                     value={notes}
                     onChange={(e) => setNotes(e.target.value)}
                     rows={3}
-                    placeholder="Describe repair work completed, safety checks, and site clearance…"
+                    placeholder={t.descriptionPlaceholder}
                     className="w-full px-3.5 py-2.5 bg-white border border-slate-200 rounded-xl text-sm placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500 resize-none"
                   />
                 </div>
@@ -518,7 +555,7 @@ export default function FieldExecutionCard({ issue, dispatchRecord }: Props) {
                 {/* Optional Expense Claim / Vendor Bill (triggers live AI Fund Misuse Audit) */}
                 <div className="bg-slate-50 border border-slate-200 rounded-2xl p-3.5 space-y-2.5">
                   <label className="block text-xs font-bold text-slate-600 uppercase tracking-wide flex items-center gap-1.5">
-                    <IndianRupee size={12} className="text-indigo-600" /> 4. Optional Expense Bill (AI Fund Misuse Check)
+                    <IndianRupee size={12} className="text-indigo-600" /> {t.optionalExpenseBill}
                   </label>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     <input
@@ -526,14 +563,14 @@ export default function FieldExecutionCard({ issue, dispatchRecord }: Props) {
                       min={0}
                       value={expenseInput}
                       onChange={(e) => setExpenseInput(e.target.value)}
-                      placeholder={`AI Est: ₹${baseAi.estimatedTotalCostInr}`}
+                      placeholder={`AI: ₹${baseAi.estimatedTotalCostInr}`}
                       className="px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500"
                     />
                     <input
                       type="text"
                       value={billNote}
                       onChange={(e) => setBillNote(e.target.value)}
-                      placeholder="Bill ref / vendor note (optional)"
+                      placeholder={t.billRefPlaceholder}
                       className="px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
                     />
                   </div>
@@ -546,7 +583,7 @@ export default function FieldExecutionCard({ issue, dispatchRecord }: Props) {
                 >
                   {submitting ? (
                     <>
-                      <Loader2 size={16} className="animate-spin" /> Submitting Final Photo…
+                      <Loader2 size={16} className="animate-spin" /> {t.submittingFinalPhoto}
                     </>
                   ) : (
                     <>

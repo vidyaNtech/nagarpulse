@@ -17,7 +17,8 @@ import { getConfirmationTier } from "@/lib/slaUtils";
 import { findSimilarIssues, SimilarIssueMatch } from "@/lib/duplicateDetection";
 import { detectCategoryFromText } from "@/lib/voiceUtils";
 import { useSession } from "@/lib/session";
-import { CATEGORY_ICON_META, normalizeWardAndDistrict, resolveNonOverlappingCoords, isValidLatLng } from "@/lib/issueUtils";
+import { useLanguage } from "@/lib/languageStore";
+import { CATEGORY_ICON_META, normalizeWardAndDistrict, resolveNonOverlappingCoords, isValidLatLng, readImageFileAsDataUrl } from "@/lib/issueUtils";
 import { analyzeCivicIssueWithAI, extractWardNumber } from "@/lib/aiAnalyzer";
 import AiAnalysisCard from "@/components/AiAnalysisCard";
 
@@ -42,7 +43,8 @@ const SEVERITIES: IssueSeverity[] = ["low", "medium", "high", "critical"];
 
 // ── Step indicator ─────────────────────────────────────────────────────────────
 function StepIndicator({ step }: { step: number }) {
-  const labels = ["Location", "Category", "Photo & Desc"];
+  const { t } = useLanguage();
+  const labels = [t.stepLocation, t.stepCategory, t.stepPhotoDesc];
   return (
     <div className="flex items-center gap-1">
       {[1, 2, 3].map((s) => (
@@ -85,6 +87,7 @@ function Step1({
   defaultWardId?: string;
   onNext: (d: Step1Data) => void;
 }) {
+  const { t } = useLanguage();
   const initLoc = normalizeWardAndDistrict({
     districtId: defaultDistrictId || "mysuru",
     wardId: defaultWardId || "mys_03",
@@ -243,7 +246,7 @@ function Step1({
 
   return (
     <div className="space-y-4">
-      <p className="text-xs font-semibold text-slate-500 uppercase tracking-wide">Step 1 — Location & Target Ward</p>
+      <p className="text-xs font-semibold text-slate-500 uppercase tracking-wide">{t.step1Heading}</p>
 
       {/* GPS button */}
       <button
@@ -252,7 +255,7 @@ function Step1({
         disabled={gpsLoading}
         className="w-full flex items-center justify-center gap-2 py-3 bg-emerald-600 text-white rounded-xl font-semibold text-sm hover:bg-emerald-700 disabled:opacity-70 transition-colors"
       >
-        {gpsLoading ? <><Loader2 size={16} className="animate-spin" /> Detecting location…</> : <><Navigation size={16} /> Use My Current GPS Location</>}
+        {gpsLoading ? <><Loader2 size={16} className="animate-spin" /> {t.detectingLocation}</> : <><Navigation size={16} /> {t.useCurrentGps}</>}
       </button>
 
       {gpsError && (
@@ -264,7 +267,7 @@ function Step1({
 
       {/* Manual district + ward */}
       <div className="space-y-2">
-        <p className="text-xs font-semibold text-slate-600 uppercase tracking-wide">Or Select Manually</p>
+        <p className="text-xs font-semibold text-slate-600 uppercase tracking-wide">{t.orSelectManually}</p>
         <select
           value={districtId}
           onChange={(e) => handleDistrictChange(e.target.value)}
@@ -277,19 +280,19 @@ function Step1({
           onChange={(e) => handleWardChange(e.target.value)}
           className="w-full appearance-none bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500"
         >
-          <option value="">Select Ward</option>
+          <option value="">{t.ward}</option>
           {wards.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
         </select>
       </div>
 
       {/* Landmark */}
       <div>
-        <label className="block text-xs font-semibold text-slate-600 uppercase tracking-wide mb-1.5">Nearby Landmark</label>
+        <label className="block text-xs font-semibold text-slate-600 uppercase tracking-wide mb-1.5">{t.nearbyLandmark}</label>
         <input
           type="text"
           value={landmark}
           onChange={(e) => handleLandmarkChange(e.target.value)}
-          placeholder="e.g., Near Kuvempunagar Bus Stand"
+          placeholder={t.landmarkPlaceholder}
           className="w-full px-3.5 py-2.5 bg-white border border-slate-200 rounded-xl text-sm placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500"
         />
       </div>
@@ -301,7 +304,7 @@ function Step1({
           {lat !== null && lng !== null ? (
             <p className="text-xs font-mono text-slate-600">{lat.toFixed(4)}°N, {lng.toFixed(4)}°E</p>
           ) : (
-            <p className="text-xs text-slate-400">Waiting for location…</p>
+            <p className="text-xs text-slate-400">{t.waitingForLocation}</p>
           )}
           <p className="text-xs text-slate-500">{resolvedDistrict} — {resolvedWard || "Auto-resolving ward"}</p>
         </div>
@@ -315,7 +318,7 @@ function Step1({
           onClick={handleVerify}
           className="w-full flex items-center justify-center gap-2 py-2.5 bg-slate-800 text-white rounded-xl font-semibold text-sm hover:bg-slate-700 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
         >
-          <Lock size={15} /> Verify Location
+          <Lock size={15} /> {t.verifyLocation}
         </button>
       ) : (
         <AnimatePresence>
@@ -326,9 +329,9 @@ function Step1({
           >
             <CheckCircle2 size={16} className="text-emerald-600 flex-shrink-0" />
             <div>
-              <p className="text-xs font-bold text-emerald-800">Location Verified</p>
+              <p className="text-xs font-bold text-emerald-800">{t.locationVerified}</p>
               <p className="text-xs text-emerald-700">
-                Auto-Routing to: <strong>{resolvedDistrict} — {resolvedWard}</strong> Municipal Team
+                {t.autoRoutingTo} <strong>{resolvedDistrict} — {resolvedWard}</strong> {t.municipalTeam}
               </p>
             </div>
           </motion.div>
@@ -350,7 +353,7 @@ function Step1({
         })}
         className="w-full flex items-center justify-center gap-2 py-3 bg-emerald-600 text-white rounded-xl font-semibold text-sm hover:bg-emerald-700 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
       >
-        Continue <ChevronRight size={16} />
+        {t.continueBtn} <ChevronRight size={16} />
       </button>
     </div>
   );
@@ -360,6 +363,7 @@ function Step1({
 interface Step2Data { category: IssueCategory; rootCause: string; severity: IssueSeverity; }
 
 function Step2({ onNext, onBack }: { onNext: (d: Step2Data) => void; onBack: () => void; }) {
+  const { t, catLabel, sevLabel } = useLanguage();
   const [category, setCategory] = useState<IssueCategory | null>(null);
   const [rootCause, setRootCause] = useState("");
   const [severity, setSeverity] = useState<IssueSeverity | null>(null);
@@ -367,11 +371,11 @@ function Step2({ onNext, onBack }: { onNext: (d: Step2Data) => void; onBack: () 
 
   return (
     <div className="space-y-4">
-      <p className="text-xs font-semibold text-slate-500 uppercase tracking-wide">Step 2 — Category, Root Cause & Severity</p>
+      <p className="text-xs font-semibold text-slate-500 uppercase tracking-wide">{t.step2Heading}</p>
 
       {/* Category grid */}
       <div>
-        <p className="text-xs text-slate-600 font-medium mb-2">Issue Category</p>
+        <p className="text-xs text-slate-600 font-medium mb-2">{t.issueCategoryLabel}</p>
         <div className="grid grid-cols-3 gap-2">
           {CATEGORIES.map(({ key, icon }) => {
             const cfg = CATEGORY_CONFIG[key];
@@ -383,7 +387,7 @@ function Step2({ onNext, onBack }: { onNext: (d: Step2Data) => void; onBack: () 
                 }`}
               >
                 <span style={{ color: sel ? "#059669" : cfg.color }}>{icon}</span>
-                {cfg.label}
+                {catLabel(key)}
               </button>
             );
           })}
@@ -394,7 +398,7 @@ function Step2({ onNext, onBack }: { onNext: (d: Step2Data) => void; onBack: () 
       <AnimatePresence>
         {category && (
           <motion.div initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} className="space-y-2">
-            <p className="text-xs text-slate-600 font-medium">Root Cause</p>
+            <p className="text-xs text-slate-600 font-medium">{t.rootCauseLabel}</p>
             <div className="flex flex-wrap gap-1.5">
               {rootCauses.map((rc) => (
                 <button key={rc} type="button" onClick={() => setRootCause(rc)}
@@ -412,7 +416,7 @@ function Step2({ onNext, onBack }: { onNext: (d: Step2Data) => void; onBack: () 
 
       {/* Severity */}
       <div>
-        <p className="text-xs text-slate-600 font-medium mb-2">Severity</p>
+        <p className="text-xs text-slate-600 font-medium mb-2">{t.severityLabel}</p>
         <div className="grid grid-cols-4 gap-2">
           {SEVERITIES.map((sev) => {
             const cfg = SEVERITY_CONFIG[sev];
@@ -424,28 +428,28 @@ function Step2({ onNext, onBack }: { onNext: (d: Step2Data) => void; onBack: () 
                 }`}
                 style={sel ? { borderColor: cfg.color, background: cfg.bg, color: cfg.color } : {}}
               >
-                {sev}
-                <span className="text-xs tabular-nums font-semibold">+{SEVERITY_POINTS[sev]}pts</span>
+                {sevLabel(sev)}
+                <span className="text-xs tabular-nums font-semibold">+{SEVERITY_POINTS[sev]}{t.pts}</span>
               </button>
             );
           })}
         </div>
         {severity && (
           <p className="text-xs text-emerald-600 font-semibold mt-2">
-            🏅 Earn <strong>+50 civic points</strong> on submit and <strong>+40 pts</strong> when verifying the fix
+            {t.earnPointsHint}
           </p>
         )}
       </div>
 
       <div className="flex gap-2">
         <button type="button" onClick={onBack} className="flex items-center gap-1 px-4 py-2.5 bg-white border border-slate-200 text-slate-600 rounded-xl text-sm font-semibold hover:bg-slate-50">
-          <ChevronLeft size={15} /> Back
+          <ChevronLeft size={15} /> {t.back}
         </button>
         <button type="button" disabled={!category || !rootCause || !severity}
           onClick={() => onNext({ category: category!, rootCause, severity: severity! })}
           className="flex-1 flex items-center justify-center gap-2 py-2.5 bg-emerald-600 text-white rounded-xl font-semibold text-sm hover:bg-emerald-700 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
         >
-          Continue <ChevronRight size={16} />
+          {t.continueBtn} <ChevronRight size={16} />
         </button>
       </div>
     </div>
@@ -511,11 +515,14 @@ function Step3({
   wardName,
   districtName,
 }: Step3Props) {
+  const { lang, t, catLabel, statusLabel } = useLanguage();
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [preview, setPreview] = useState<string | null>(null);
   const [recording, setRecording] = useState(false);
-  const [voiceLang, setVoiceLang] = useState<"en-IN" | "kn-IN" | "hi-IN">("en-IN");
+  const [voiceLang, setVoiceLang] = useState<"en-IN" | "kn-IN" | "hi-IN">(
+    lang === "kn" ? "kn-IN" : lang === "hi" ? "hi-IN" : "en-IN",
+  );
   const [speechSupported, setSpeechSupported] = useState<boolean | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [detectedCategory, setDetectedCategory] = useState<IssueCategory | null>(null);
@@ -574,9 +581,15 @@ function Step3({
     setPreview("https://images.unsplash.com/photo-1515162305285-0293e4767cc2?w=600&q=80");
   };
 
-  const handleFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) setPreview(URL.createObjectURL(file));
+    if (!file) return;
+    try {
+      const dataUrl = await readImageFileAsDataUrl(file);
+      if (dataUrl) setPreview(dataUrl);
+    } catch {
+      // ignore failed read
+    }
   };
 
   const startVoice = useCallback(() => {
@@ -631,22 +644,22 @@ function Step3({
 
   return (
     <div className="space-y-4">
-      <p className="text-xs font-semibold text-slate-500 uppercase tracking-wide">Step 3 — Photo Evidence & Description</p>
+      <p className="text-xs font-semibold text-slate-500 uppercase tracking-wide">{t.step3Heading}</p>
 
       {/* Photo zone */}
       {!preview ? (
         <div className="border-2 border-dashed border-slate-300 rounded-2xl p-7 flex flex-col items-center gap-3 bg-slate-50 hover:border-emerald-400 transition-colors">
           <div className="text-slate-400"><Camera size={28} /></div>
-          <p className="text-sm font-semibold text-slate-700">Add Photo Evidence</p>
-          <p className="text-xs text-slate-500">GPS + timestamp auto-stamped on image</p>
+          <p className="text-sm font-semibold text-slate-700">{t.addPhotoEvidence}</p>
+          <p className="text-xs text-slate-500">{t.gpsTimestampNote}</p>
           <div className="flex gap-2">
             <button type="button" onClick={handleCapture}
               className="flex items-center gap-2 px-4 py-2 bg-emerald-600 text-white rounded-xl text-sm font-semibold hover:bg-emerald-700 transition-colors">
-              <Camera size={14} /> Capture
+              <Camera size={14} /> {t.captureBtn}
             </button>
             <button type="button" onClick={() => fileRef.current?.click()}
               className="flex items-center gap-2 px-4 py-2 bg-white border border-slate-200 text-slate-700 rounded-xl text-sm font-semibold hover:bg-slate-50 transition-colors">
-              <Upload size={14} /> Upload
+              <Upload size={14} /> {t.uploadBtn}
             </button>
           </div>
           <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={handleFile} />
@@ -661,7 +674,7 @@ function Step3({
             </div>
             <div className="flex items-center gap-1.5 mt-0.5">
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-              <span className="text-emerald-400 text-xs font-semibold">{wardName} · Verified</span>
+              <span className="text-emerald-400 text-xs font-semibold">{wardName} · {t.verified}</span>
             </div>
           </div>
           <button type="button" onClick={() => setPreview(null)}
@@ -673,9 +686,9 @@ function Step3({
 
       {/* Title */}
       <div>
-        <label className="block text-xs font-semibold text-slate-600 uppercase tracking-wide mb-1.5">Issue Title</label>
+        <label className="block text-xs font-semibold text-slate-600 uppercase tracking-wide mb-1.5">{t.issueTitleLabel}</label>
         <input type="text" value={title} onChange={(e) => setTitle(e.target.value)}
-          placeholder={`${CATEGORY_CONFIG[category].label} issue…`}
+          placeholder={`${catLabel(category)}…`}
           className="w-full px-3.5 py-2.5 bg-white border border-slate-200 rounded-xl text-sm placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500"
         />
       </div>
@@ -683,7 +696,7 @@ function Step3({
       {/* Description + Voice */}
       <div>
         <div className="flex items-center justify-between mb-1.5">
-          <label className="text-xs font-semibold text-slate-600 uppercase tracking-wide">Description</label>
+          <label className="text-xs font-semibold text-slate-600 uppercase tracking-wide">{t.descriptionLabel}</label>
           <div className="flex items-center gap-1.5">
             {/* Language selector */}
             <select
@@ -693,13 +706,13 @@ function Step3({
             >
               <option value="en-IN">EN</option>
               <option value="kn-IN">ಕನ್ನಡ</option>
-              <option value="hi-IN">हिं</option>
+              <option value="hi-IN">हिंदी</option>
             </select>
 
             {/* Mic button */}
             {speechSupported === false ? (
               <span className="flex items-center gap-1 text-xs text-slate-400 border border-slate-200 rounded-full px-2 py-1">
-                <MicOff size={11} /> Not supported
+                <MicOff size={11} /> {t.notSupported}
               </span>
             ) : (
               <button type="button"
@@ -711,9 +724,9 @@ function Step3({
                 }`}
               >
                 {recording ? (
-                  <><span className="w-2 h-2 rounded-full bg-red-500 animate-pulse" /> Recording…</>
+                  <><span className="w-2 h-2 rounded-full bg-red-500 animate-pulse" /> {t.recordingLabel}</>
                 ) : (
-                  <><Mic size={12} /> Voice</>
+                  <><Mic size={12} /> {t.voiceBtn}</>
                 )}
               </button>
             )}
@@ -733,16 +746,16 @@ function Step3({
             }
           }}
           rows={3}
-          placeholder="Describe the issue, its impact, and urgency…"
+          placeholder={t.descriptionPlaceholder}
           className="w-full px-3.5 py-2.5 bg-white border border-slate-200 rounded-xl text-sm placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500 resize-none"
         />
         {/* Auto-detected category chip */}
         {detectedCategory && !dismissedDetection && (
           <div className="mt-2 flex items-center gap-2 bg-sky-50 border border-sky-200 rounded-xl px-3 py-2 flex-wrap">
             <span className="text-xs text-sky-700 font-semibold">
-              🤖 Auto-detected category:{" "}
-              <span className="font-black capitalize">{CATEGORY_CONFIG[detectedCategory].label}</span>
-              {" "}— Override?
+              {t.autoDetectedCat}{" "}
+              <span className="font-black capitalize">{catLabel(detectedCategory)}</span>
+              {" "}{t.overrideQ}
             </span>
             <button
               type="button"
@@ -752,14 +765,14 @@ function Step3({
               }}
               className="px-2 py-0.5 rounded-full bg-sky-600 text-white text-xs font-semibold hover:bg-sky-700 transition-colors"
             >
-              ✓ Use
+              {t.useBtn}
             </button>
             <button
               type="button"
               onClick={() => setDismissedDetection(true)}
               className="px-2 py-0.5 rounded-full bg-white border border-sky-200 text-sky-600 text-xs font-semibold hover:bg-sky-100 transition-colors"
             >
-              ✗ Keep
+              {t.keepBtn}
             </button>
           </div>
         )}
@@ -775,9 +788,9 @@ function Step3({
       <div className="bg-sky-50 border border-sky-200 rounded-xl px-3 py-2.5 flex items-start gap-2">
         <MapPinIcon size={14} className="text-sky-600 flex-shrink-0 mt-0.5" />
         <div>
-          <p className="text-xs font-bold text-sky-800">District → Ward Auto-Routing</p>
+          <p className="text-xs font-bold text-sky-800">{t.districtWardRouting}</p>
           <p className="text-xs text-sky-700">
-            Routed to <strong>{districtName} District Authority</strong> → Ward #{extractWardNumber(wardName)} ({wardName})
+            {t.routedTo} <strong>{districtName} {t.districtAuthority}</strong> → #{extractWardNumber(wardName)} ({wardName})
           </p>
         </div>
       </div>
@@ -786,7 +799,8 @@ function Step3({
       <AiAnalysisCard
         analysis={liveAiPreview}
         compact
-        title="NagaraPulse AI Preview (Live Daily Index)"
+        title={t.aiPreviewTitle}
+        category={category}
       />
 
       {/* Real-time Duplicate Detection Preview Card right above Submit */}
@@ -802,7 +816,7 @@ function Step3({
               <div className="flex items-center gap-1.5">
                 <AlertCircle size={14} className="text-amber-600 flex-shrink-0" />
                 <p className="text-xs font-extrabold text-amber-900">
-                  Similar Issue Already Reported Nearby
+                  {t.similarIssueNearby}
                 </p>
               </div>
               <button
@@ -835,7 +849,7 @@ function Step3({
                         className="px-2 py-0.5 rounded-full text-[10px] font-bold flex-shrink-0"
                         style={{ color: statusCfg.color, background: statusCfg.bg }}
                       >
-                        {statusCfg.label}
+                        {statusLabel(issue.status)}
                       </span>
                     </div>
                     <div className="flex items-center justify-between gap-2 flex-wrap">
@@ -849,16 +863,16 @@ function Step3({
                             onClick={() => onHypeExisting(issue)}
                             className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold flex items-center gap-1 transition-colors"
                           >
-                            <Flame size={11} /> Hype ({issue.confirmations})
+                            <Flame size={11} /> {t.hypeReportBtn} ({issue.confirmations})
                           </button>
                         )}
                         {onOpenExisting && (
                           <button
                             type="button"
                             onClick={() => onOpenExisting(issue)}
-                            className="px-2 py-1 rounded-lg bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-[11px] font-semibold transition-colors"
+                            className="px-2.5 py-1 rounded-lg bg-blue-50 border border-blue-200 hover:bg-blue-100 text-blue-700 text-[11px] font-bold flex items-center gap-1 transition-colors"
                           >
-                            Open Card
+                            <MessageSquare size={11} /> {t.commentViewCardBtn}
                           </button>
                         )}
                       </div>
@@ -873,14 +887,14 @@ function Step3({
 
       <div className="flex gap-2">
         <button type="button" onClick={onBack} className="flex items-center gap-1 px-4 py-2.5 bg-white border border-slate-200 text-slate-600 rounded-xl text-sm font-semibold hover:bg-slate-50">
-          <ChevronLeft size={15} /> Back
+          <ChevronLeft size={15} /> {t.back}
         </button>
         <button type="button" onClick={handleSubmit} disabled={submitting}
           className="flex-1 flex items-center justify-center gap-2 py-2.5 bg-gradient-to-r from-emerald-600 to-emerald-500 text-white rounded-xl font-semibold text-sm hover:from-emerald-700 hover:to-emerald-600 disabled:opacity-70 shadow-md shadow-emerald-200 transition-all"
         >
           {submitting
-            ? <><Loader2 size={15} className="animate-spin" /> Submitting…</>
-            : <><CheckCircle2 size={15} /> Submit Report</>}
+            ? <><Loader2 size={15} className="animate-spin" /> {t.submittingBtn}</>
+            : <><CheckCircle2 size={15} /> {t.submitReportBtn}</>}
         </button>
       </div>
     </div>
@@ -901,6 +915,7 @@ function TicketReceipt({
   submittedIssue?: MapPinType | null;
   onClose: () => void;
 }) {
+  const { t } = useLanguage();
   return (
     <motion.div
       initial={{ opacity: 0, scale: 0.9 }}
@@ -911,36 +926,36 @@ function TicketReceipt({
         <CheckCircle2 size={30} className="text-emerald-600" />
       </div>
       <div>
-        <p className="text-lg font-black text-slate-900">Report Submitted &amp; AI Analyzed!</p>
+        <p className="text-lg font-black text-slate-900">{t.reportSubmittedTitle}</p>
         <p className="text-xs text-slate-500 mt-0.5">
-          Routed to <strong>{districtName} District Authority</strong> · Ward #{extractWardNumber(wardName)}
+          {t.routedTo} <strong>{districtName} {t.districtAuthority}</strong> · #{extractWardNumber(wardName)}
         </p>
       </div>
       <div className="bg-[#0F172A] text-white rounded-2xl p-4 w-full text-left space-y-2">
-        <p className="text-xs text-white/50 uppercase tracking-wide">Official Ticket Receipt</p>
+        <p className="text-xs text-white/50 uppercase tracking-wide">{t.officialTicketReceipt}</p>
         <p className="text-xl font-black text-emerald-400 font-mono">{ticketId}</p>
         <div className="flex justify-between text-xs text-white/70">
           <span>{wardName}</span>
           <span>{new Date().toLocaleDateString("en-IN")}</span>
         </div>
-        <p className="text-xs text-slate-400">{districtName} District Municipal Authority</p>
+        <p className="text-xs text-slate-400">{districtName} {t.districtAuthority}</p>
         <div className="flex items-center gap-2 mt-1">
           <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse" />
-          <span className="text-xs text-amber-400">Queued for District Authority → Ward Dispatch</span>
+          <span className="text-xs text-amber-400">{t.queuedForDispatch}</span>
         </div>
       </div>
       {submittedIssue?.aiAnalysis && (
         <div className="w-full text-left">
-          <AiAnalysisCard analysis={submittedIssue.aiAnalysis} />
+          <AiAnalysisCard analysis={submittedIssue.aiAnalysis} category={submittedIssue.category} />
         </div>
       )}
       <div className="bg-emerald-50 border border-emerald-200 rounded-xl px-4 py-3 w-full">
-        <p className="text-xs text-emerald-700 font-semibold">🏅 +50 Civic Points added to your account</p>
-        <p className="text-xs text-emerald-600 mt-0.5">Earn +40 more when you complete Stage 3 verification after repair!</p>
+        <p className="text-xs text-emerald-700 font-semibold">{t.pointsAddedReceipt}</p>
+        <p className="text-xs text-emerald-600 mt-0.5">{t.earnMoreReceipt}</p>
       </div>
       <button onClick={onClose}
         className="w-full py-3 bg-slate-900 text-white rounded-xl font-semibold text-sm hover:bg-slate-800 transition-colors">
-        Close &amp; View on Map
+        {t.closeAndViewMap}
       </button>
     </motion.div>
   );
@@ -949,6 +964,7 @@ function TicketReceipt({
 // ── Main Drawer ────────────────────────────────────────────────────────────────
 export default function ReportDrawer({ existingIssues, onClose, onSubmit, onConfirm, onOpenExisting }: Props) {
   const { user } = useSession();
+  const { t, catLabel, statusLabel } = useLanguage();
   const [step, setStep] = useState(1);
   const [locationData, setLocationData] = useState<Step1Data | null>(null);
   const [categoryData, setCategoryData] = useState<Step2Data | null>(null);
@@ -1098,8 +1114,8 @@ export default function ReportDrawer({ existingIssues, onClose, onSubmit, onConf
         {/* Header */}
         <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200 bg-[#0F172A] text-white flex-shrink-0">
           <div>
-            <h2 className="font-bold text-base">Report Civic Issue</h2>
-            <p className="text-xs text-white/50">Karnataka Municipal Governance</p>
+            <h2 className="font-bold text-base">{t.reportCivicIssue}</h2>
+            <p className="text-xs text-white/50">{t.tagline}</p>
           </div>
           <div className="flex items-center gap-3">
             {!submitted && <StepIndicator step={step} />}
@@ -1129,9 +1145,9 @@ export default function ReportDrawer({ existingIssues, onClose, onSubmit, onConf
                     <Flame size={18} />
                   </div>
                   <div className="flex-1 min-w-0">
-                    <p className="font-bold text-base leading-tight">Duplicate Found — Already Reported!</p>
+                    <p className="font-bold text-base leading-tight">{t.duplicateModalTitle}</p>
                     <p className="text-xs text-amber-100 mt-0.5">
-                      Hype the existing report instead of creating a duplicate ticket
+                      {t.duplicateModalSub}
                     </p>
                   </div>
                   <button
@@ -1173,13 +1189,13 @@ export default function ReportDrawer({ existingIssues, onClose, onSubmit, onConf
                                 className="px-2 py-0.5 rounded-full text-[11px] font-bold"
                                 style={{ color: statusCfg.color, background: statusCfg.bg }}
                               >
-                                {statusCfg.label}
+                                {statusLabel(issue.status)}
                               </span>
                             </div>
                             <p className="text-sm font-black text-slate-900 leading-snug">{issue.title}</p>
                             <p className="text-xs text-slate-600">
                               📍 {issue.landmark}
-                              {distanceM !== undefined ? ` · ${Math.round(distanceM)}m away` : ""}
+                              {distanceM !== undefined ? ` · ${Math.round(distanceM)}m` : ""}
                             </p>
                           </div>
                         </div>
@@ -1190,21 +1206,21 @@ export default function ReportDrawer({ existingIssues, onClose, onSubmit, onConf
                             className="px-2 py-0.5 rounded-full text-[11px] font-bold"
                             style={{ color: catCfg.color, background: catCfg.bg }}
                           >
-                            {catCfg.label}
+                            {catLabel(issue.category)}
                           </span>
                           <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-white border border-slate-200 text-slate-700">
-                            Reported by <strong>{issue.reportedBy}</strong>
+                            {t.reportedByLabel} <strong>{issue.reportedBy}</strong>
                           </span>
                           <span
                             className="px-2 py-0.5 rounded-full text-[11px] font-bold"
                             style={{ background: tier.bg, color: tier.color }}
                           >
-                            🔥 {issue.confirmations} Hype / Supports
+                            🔥 {issue.confirmations} {t.hypeSupports}
                           </span>
                         </div>
 
                         <p className="text-[11px] text-sky-800 bg-sky-50 border border-sky-200 rounded-lg px-2.5 py-1.5 font-medium">
-                          Match signal: {matchReason}
+                          {t.matchSignal} {matchReason}
                         </p>
 
                         {/* Primary Actions */}
@@ -1219,7 +1235,7 @@ export default function ReportDrawer({ existingIssues, onClose, onSubmit, onConf
                               }}
                               className="w-full py-3 bg-gradient-to-r from-emerald-600 to-emerald-500 text-white rounded-xl text-sm font-bold hover:from-emerald-700 hover:to-emerald-600 transition-all shadow-md shadow-emerald-200 flex items-center justify-center gap-2"
                             >
-                              🔥 Hype / Upvote Existing Report (+5 Civic Pts)
+                              {t.hypeExistingBtn}
                             </button>
                           )}
                           <button
@@ -1234,7 +1250,7 @@ export default function ReportDrawer({ existingIssues, onClose, onSubmit, onConf
                             }}
                             className="w-full py-2.5 bg-blue-50 border border-blue-200 text-blue-700 rounded-xl text-xs font-bold hover:bg-blue-100 transition-colors flex items-center justify-center gap-1.5"
                           >
-                            <MessageSquare size={14} /> Open Card &amp; Add Comment
+                            <MessageSquare size={14} /> {t.commentViewCardBtn}
                           </button>
                         </div>
                       </div>
@@ -1252,7 +1268,7 @@ export default function ReportDrawer({ existingIssues, onClose, onSubmit, onConf
                       }}
                       className="text-xs text-slate-500 hover:text-slate-800 underline underline-offset-2 font-medium py-1.5 transition-colors"
                     >
-                      Submit as Separate Issue Anyway
+                      {t.submitSeparateAnyway}
                     </button>
                   </div>
                 </div>

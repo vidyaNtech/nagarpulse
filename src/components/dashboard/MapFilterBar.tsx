@@ -4,6 +4,7 @@ import { ChevronDown, Search, X, RotateCcw, MapPin as MapPinIcon } from "lucide-
 import { KARNATAKA_DISTRICTS } from "@/lib/karnatakaData";
 import { IssueCategory } from "@/lib/mockData";
 import { CATEGORY_CONFIG } from "@/lib/categoryConfig";
+import { useLanguage } from "@/lib/languageStore";
 import {
   MapFilters,
   DEFAULT_FILTERS,
@@ -13,21 +14,6 @@ import {
 
 export type { MapFilters };
 export { DEFAULT_FILTERS };
-
-const STATUS_PILLS = [
-  { key: "all",              label: "All Issues" },
-  { key: "critical",         label: "🔴 Critical" },
-  { key: "work_in_progress", label: "🔵 In Progress" },
-  { key: "resolved",         label: "✅ Resolved" },
-  { key: "mine",             label: "👤 Mine" },
-] as const;
-
-const PRIORITY_OPTIONS = [
-  { key: "",             label: "All Priorities" },
-  { key: "critical_sla", label: "🔥 Critical SLA" },
-  { key: "urgent",       label: "⚡ Urgent" },
-  { key: "normal",       label: "Normal" },
-] as const;
 
 const CATEGORY_KEYS: IssueCategory[] = ["pothole", "traffic", "streetlight", "waste", "drainage", "flyover"];
 
@@ -60,8 +46,24 @@ export default function MapFilterBar({
   filteredCount,
   totalCount,
 }: Props) {
+  const { t, catLabel } = useLanguage();
   const [searchOpen, setSearchOpen] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
+
+  const STATUS_PILLS = [
+    { key: "all",              label: t.allIssues },
+    { key: "critical",         label: t.critical },
+    { key: "work_in_progress", label: t.inProgress },
+    { key: "resolved",         label: t.resolved },
+    { key: "mine",             label: t.mine },
+  ] as const;
+
+  const PRIORITY_OPTIONS = [
+    { key: "",             label: t.allPriorities },
+    { key: "critical_sla", label: `🔥 ${t.prioCriticalSla}` },
+    { key: "urgent",       label: `⚡ ${t.prioUrgent}` },
+    { key: "normal",       label: t.prioNormal },
+  ] as const;
 
   useEffect(() => {
     if (searchOpen) searchRef.current?.focus();
@@ -141,7 +143,7 @@ export default function MapFilterBar({
             }`}
             title={filters.ward === userWardName ? "Showing My Area — click for All Wards" : "Showing All Wards — click for My Area"}
           >
-            {filters.ward === userWardName ? "📍 My Area" : "🗺 All Wards"}
+            {filters.ward === userWardName ? t.myArea : t.allWards}
           </button>
         )}
 
@@ -195,7 +197,7 @@ export default function MapFilterBar({
             }}
             className="flex items-center gap-1 px-2.5 py-1.5 rounded-full text-xs font-semibold bg-red-50 text-red-600 border border-red-200 shadow-sm hover:bg-red-100 transition-all backdrop-blur-sm whitespace-nowrap"
           >
-            <RotateCcw size={11} /> Reset
+            <RotateCcw size={11} /> {t.reset}
           </button>
         )}
 
@@ -207,7 +209,7 @@ export default function MapFilterBar({
             className="appearance-none bg-white/90 backdrop-blur-sm border border-slate-200 rounded-full px-3 py-1.5 pr-7 text-xs font-semibold text-slate-700 shadow-sm hover:bg-white cursor-pointer focus:outline-none focus:ring-2 focus:ring-emerald-500"
             aria-label="Select city or district"
           >
-            <option value="">All Cities (Karnataka)</option>
+            <option value="">{t.allCities}</option>
             {KARNATAKA_DISTRICTS.map((d) => (
               <option key={d.id} value={d.id}>{d.name}</option>
             ))}
@@ -218,7 +220,7 @@ export default function MapFilterBar({
         {/* Live synced count pill */}
         {typeof filteredCount === "number" && typeof totalCount === "number" && (
           <span className="ml-auto px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-[11px] font-bold tabular-nums whitespace-nowrap">
-            {filteredCount} / {totalCount} pins
+            {filteredCount} / {totalCount} {t.pins}
           </span>
         )}
       </div>
@@ -240,7 +242,7 @@ export default function MapFilterBar({
                   : { background: "rgba(255,255,255,0.9)", color: cfg.color, borderColor: cfg.bg }
               }
             >
-              <span>{CAT_SYMBOLS[cat]}</span> {cfg.label}
+              <span>{CAT_SYMBOLS[cat]}</span> {catLabel(cat)}
             </button>
           );
         })}
@@ -255,7 +257,7 @@ export default function MapFilterBar({
             type="text"
             value={filters.search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search issues, landmarks…"
+            placeholder={t.searchIssues}
             className="w-full pl-8 pr-9 py-2 rounded-full bg-white/95 backdrop-blur-sm border border-slate-200 shadow-sm text-xs font-medium focus:outline-none focus:ring-2 focus:ring-emerald-500 text-slate-800 placeholder-slate-400"
           />
           {filters.search && (

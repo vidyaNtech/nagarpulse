@@ -1,5 +1,5 @@
 "use client";
-import { useState, useRef, useCallback } from "react";
+import { useState, useRef, useCallback, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   X, CheckCircle2, AlertTriangle, Users, Calendar, Clock,
@@ -9,6 +9,7 @@ import {
 import { MapPin as MapPinType, STATUS_STAGES, IssueStatus } from "@/lib/mockData";
 import { CATEGORY_CONFIG, SEVERITY_CONFIG, STATUS_CONFIG } from "@/lib/categoryConfig";
 import { isIssueOwnedByUser } from "@/lib/civicScore";
+import { useLanguage } from "@/lib/languageStore";
 import GeoVerifyBadge from "@/components/GeoVerifyBadge";
 import AiAnalysisCard from "@/components/AiAnalysisCard";
 
@@ -22,6 +23,7 @@ interface Props {
   hasConfirmed?: boolean;
   currentUserPhone?: string;
   currentUserId?: string;
+  focusComment?: boolean;
 }
 
 type CompareMode = "slider" | "side-by-side" | "toggle";
@@ -169,27 +171,26 @@ function stageIndex(status: IssueStatus): number {
 }
 
 function StatusProgressTracker({ status }: { status: IssueStatus }) {
+  const { t, statusLabel, stageLabel } = useLanguage();
   const current = stageIndex(status);
   const statusCfg = STATUS_CONFIG[status];
   const lockMsg =
     status === "proof_uploaded"
-      ? "Stage 1 complete — Awaiting District Authority Final Verification before Citizen sign-off unlocks."
+      ? t.nonOwnerNotice
       : status === "reopened"
-      ? "Reopened for rework — District Authority & Ward Officer must re-verify before closure."
-      : status === "pending_approval"
-      ? "Stage 2 Authority Verified! Original citizen reporter can rate and confirm closure below."
-      : "Triple Sign-Off Required: Subordinate after-photo → District Authority verify → Citizen confirmation.";
+      ? t.returnedForRework
+      : t.tripleSignOffProgress;
   return (
     <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-3">
       <div className="flex items-center justify-between gap-2 flex-wrap">
         <p className="text-xs font-bold text-slate-700 uppercase tracking-wide">
-          Triple-Sign-Off Progress
+          {t.tripleSignOffProgress}
         </p>
         <span
           className="px-2.5 py-0.5 rounded-full text-xs font-bold"
           style={{ color: statusCfg.color, background: statusCfg.bg }}
         >
-          {statusCfg.label}
+          {statusLabel(status)}
         </span>
       </div>
 
@@ -218,7 +219,7 @@ function StatusProgressTracker({ status }: { status: IssueStatus }) {
                     }`}
                     style={{ fontSize: "10px" }}
                   >
-                    {stage.label}
+                    {stageLabel(stage.key)}
                   </span>
                 </div>
                 {i < STATUS_STAGES.length - 1 && (
@@ -248,7 +249,9 @@ export default function ResolvedProofModal({
   hasConfirmed,
   currentUserPhone,
   currentUserId,
+  focusComment = false,
 }: Props) {
+  const { t, catLabel, statusLabel, sevLabel } = useLanguage();
   const [verifying, setVerifying] = useState(false);
   const [decision, setDecision] = useState<"fixed" | "reopen" | null>(null);
   const [showHistory, setShowHistory] = useState(false);
@@ -257,6 +260,17 @@ export default function ResolvedProofModal({
   const [hovered, setHovered] = useState(0);
   const [feedback, setFeedback] = useState("");
   const [commentText, setCommentText] = useState("");
+  const commentsSectionRef = useRef<HTMLDivElement>(null);
+  const commentInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!focusComment) return;
+    const timer = setTimeout(() => {
+      commentsSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+      commentInputRef.current?.focus();
+    }, 180);
+    return () => clearTimeout(timer);
+  }, [focusComment, issue.id]);
 
   const catCfg = CATEGORY_CONFIG[issue.category];
   const sevCfg = SEVERITY_CONFIG[issue.severity];
@@ -298,9 +312,9 @@ export default function ResolvedProofModal({
           <div>
             <div className="flex items-center gap-2 mb-1 flex-wrap">
               <span className="flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold"
-                style={{ color: catCfg.color, background: catCfg.bg }}>{catCfg.label}</span>
+                style={{ color: catCfg.color, background: catCfg.bg }}>{catLabel(issue.category)}</span>
               <span className="px-2 py-0.5 rounded-full text-xs font-bold"
-                style={{ color: sevCfg.color, background: sevCfg.bg }}>{sevCfg.label}</span>
+                style={{ color: sevCfg.color, background: sevCfg.bg }}>{sevLabel(issue.severity)}</span>
             </div>
             <h3 className="font-bold text-slate-900 text-base leading-tight pr-6">{issue.title}</h3>
             <p className="text-xs text-slate-500 mt-0.5 font-mono">{issue.ticketId}</p>
@@ -330,18 +344,18 @@ export default function ResolvedProofModal({
                 <img src={issue.beforeImage} alt="Before" className="w-full h-full object-cover" />
               ) : (
                 <div className="h-full flex items-center justify-center text-xs text-slate-400">
-                  No photo uploaded
+                  {t.noPhotoUploaded}
                 </div>
               )}
               <div className="absolute inset-0 bg-gradient-to-t from-black/55 to-transparent flex items-end justify-between p-3">
                 <span className="text-white text-xs font-semibold bg-slate-900/80 px-2.5 py-1 rounded-full">
-                  Reported Photo
+                  {t.reportedPhoto}
                 </span>
                 <span
                   className="px-2.5 py-1 rounded-full text-xs font-bold"
                   style={{ color: statusCfg.color, background: statusCfg.bg }}
                 >
-                  {statusCfg.label}
+                  {statusLabel(issue.status)}
                 </span>
               </div>
             </div>
@@ -351,28 +365,28 @@ export default function ResolvedProofModal({
           {issue.status !== "resolved" && <StatusProgressTracker status={issue.status} />}
 
           {/* NagaraPulse AI Assessment & Cost Audit */}
-          {issue.aiAnalysis && <AiAnalysisCard analysis={issue.aiAnalysis} compact />}
+          {issue.aiAnalysis && <AiAnalysisCard analysis={issue.aiAnalysis} compact category={issue.category} />}
 
-          {/* Citizen Delete Option */}
+          {/* Strict Owner-Only Citizen Delete Option */}
           {canDelete && (
             <div className="bg-red-50/70 border border-red-200 rounded-xl p-3">
               {!confirmDelete ? (
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs text-red-800 font-medium">
-                    Withdraw this report from map &amp; Authority queue?
+                    {t.withdrawPrompt}
                   </span>
                   <button
                     type="button"
                     onClick={() => setConfirmDelete(true)}
                     className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-white border border-red-300 text-red-700 text-xs font-bold hover:bg-red-100 transition-colors flex-shrink-0"
                   >
-                    <Trash2 size={12} /> Delete Report
+                    <Trash2 size={12} /> {t.deleteReport}
                   </button>
                 </div>
               ) : (
                 <div className="flex items-center justify-between gap-2 flex-wrap">
                   <span className="text-xs font-bold text-red-900">
-                    Confirm permanent deletion?
+                    {t.confirmPermanentDelete}
                   </span>
                   <div className="flex gap-1.5">
                     <button
@@ -380,7 +394,7 @@ export default function ResolvedProofModal({
                       onClick={() => setConfirmDelete(false)}
                       className="px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-xs font-semibold text-slate-600"
                     >
-                      Cancel
+                      {t.cancel}
                     </button>
                     <button
                       type="button"
@@ -390,7 +404,7 @@ export default function ResolvedProofModal({
                       }}
                       className="px-3 py-1 rounded-lg bg-red-600 text-white text-xs font-bold hover:bg-red-700"
                     >
-                      Yes, Delete
+                      {t.yesDelete}
                     </button>
                   </div>
                 </div>
@@ -406,26 +420,26 @@ export default function ResolvedProofModal({
           {/* Field notes */}
           {issue.fieldNotes && (
             <div className="bg-blue-50 border border-blue-200 rounded-xl px-3 py-2.5">
-              <p className="text-xs font-bold text-blue-800 mb-1">Officer Field Notes</p>
+              <p className="text-xs font-bold text-blue-800 mb-1">{t.officerFieldNotes}</p>
               <p className="text-xs text-blue-700 leading-relaxed">{issue.fieldNotes}</p>
             </div>
           )}
 
           {/* Work summary */}
           <div className="bg-slate-50 rounded-xl p-3 space-y-2">
-            <p className="text-xs font-semibold text-slate-700 uppercase tracking-wide">Work Summary</p>
+            <p className="text-xs font-semibold text-slate-700 uppercase tracking-wide">{t.workSummary}</p>
             <div className="grid grid-cols-3 gap-3 text-center">
               <div>
-                <div className="flex items-center justify-center gap-1 text-slate-500 text-xs mb-0.5"><Users size={12} /> Workers</div>
-                <p className="text-sm font-bold text-slate-900">{issue.assignedWorkers ?? (issue.assignedTo ? 1 : "Pending")}</p>
+                <div className="flex items-center justify-center gap-1 text-slate-500 text-xs mb-0.5"><Users size={12} /> {t.workersLabel}</div>
+                <p className="text-sm font-bold text-slate-900">{issue.assignedWorkers ?? (issue.assignedTo ? 1 : t.pendingLabel)}</p>
               </div>
               <div>
-                <div className="flex items-center justify-center gap-1 text-slate-500 text-xs mb-0.5"><Calendar size={12} /> Approved</div>
-                <p className="text-sm font-bold text-slate-900">{issue.approvalDate ?? "Pending"}</p>
+                <div className="flex items-center justify-center gap-1 text-slate-500 text-xs mb-0.5"><Calendar size={12} /> {t.approvedLabel}</div>
+                <p className="text-sm font-bold text-slate-900">{issue.approvalDate ?? t.pendingLabel}</p>
               </div>
               <div>
-                <div className="flex items-center justify-center gap-1 text-slate-500 text-xs mb-0.5"><Clock size={12} /> Completed</div>
-                <p className="text-sm font-bold text-slate-900">{issue.completionDate ?? "Pending"}</p>
+                <div className="flex items-center justify-center gap-1 text-slate-500 text-xs mb-0.5"><Clock size={12} /> {t.completedLabel}</div>
+                <p className="text-sm font-bold text-slate-900">{issue.completionDate ?? t.pendingLabel}</p>
               </div>
             </div>
           </div>
@@ -435,7 +449,7 @@ export default function ResolvedProofModal({
             <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-3.5 space-y-1.5">
               <p className="text-xs font-bold text-emerald-900 flex items-center gap-1.5">
                 <ShieldCheck size={14} className="text-emerald-600" />
-                Triple Sign-Off Complete · Rated {issue.citizenRating ?? 5}/5 ★
+                {t.tripleSignOffComplete} {issue.citizenRating ?? 5}/5 ★
               </p>
               {issue.citizenFeedback && (
                 <p className="text-xs text-emerald-800 italic">&quot;{issue.citizenFeedback}&quot;</p>
@@ -447,7 +461,7 @@ export default function ResolvedProofModal({
           {issue.status === "pending_approval" && hasAfter && !isOwner && (
             <div className="bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 flex items-center gap-2 text-xs text-slate-600">
               <Lock size={13} className="text-slate-400 flex-shrink-0" />
-              <span>Stage 2 Authority Verified. Only the original citizen reporter can rate and finalize Stage 3 closure.</span>
+              <span>{t.nonOwnerNotice}</span>
             </div>
           )}
 
@@ -456,7 +470,7 @@ export default function ResolvedProofModal({
             <>
               {!decision && (
                 <div className="bg-gradient-to-br from-amber-50 to-orange-50 border border-amber-200 rounded-xl p-4 space-y-3">
-                  <p className="text-xs font-bold text-amber-900 uppercase tracking-wide">Rate the Work Quality</p>
+                  <p className="text-xs font-bold text-amber-900 uppercase tracking-wide">{t.rateWorkQuality}</p>
                   <div className="flex items-center gap-1.5">
                     {[1, 2, 3, 4, 5].map((star) => (
                       <button key={star} type="button"
@@ -474,11 +488,11 @@ export default function ResolvedProofModal({
                   </div>
                   {rating > 0 && (
                     <textarea value={feedback} onChange={(e) => setFeedback(e.target.value)} rows={2}
-                      placeholder="Optional: Add comments about the work quality..."
+                      placeholder={t.feedbackPlaceholder}
                       className="w-full px-3 py-2 bg-white border border-amber-200 rounded-xl text-xs placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-amber-400 resize-none" />
                   )}
                   {rating === 0 && (
-                    <p className="text-xs text-amber-700">Please rate the work before closing this ticket.</p>
+                    <p className="text-xs text-amber-700">{t.ratePrompt}</p>
                   )}
                 </div>
               )}
@@ -486,8 +500,8 @@ export default function ResolvedProofModal({
               <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 flex items-start gap-2">
                 <AlertTriangle size={14} className="text-amber-600 flex-shrink-0 mt-0.5" />
                 <div>
-                  <p className="text-xs font-bold text-amber-800">48-Hour Citizen Verification Window</p>
-                  <p className="text-xs text-amber-700 mt-0.5">Rate and close to earn +40 civic points, or reopen if the fix is inadequate.</p>
+                  <p className="text-xs font-bold text-amber-800">{t.verificationWindowTitle}</p>
+                  <p className="text-xs text-amber-700 mt-0.5">{t.verificationWindowSub}</p>
                 </div>
               </div>
 
@@ -512,16 +526,16 @@ export default function ResolvedProofModal({
                       className="flex flex-col items-center gap-1.5 py-3.5 bg-emerald-600 text-white rounded-xl font-semibold text-sm hover:bg-emerald-700 disabled:opacity-40 disabled:cursor-not-allowed transition-colors shadow-sm">
                       <ThumbsUp size={18} />
                       <span className="text-xs leading-tight text-center">
-                        Confirm Fix &amp; Close Ticket<br />
-                        <span className="text-emerald-200 text-xs">(+40 Civic Pts)</span>
+                        {t.confirmFixClose}<br />
+                        <span className="text-emerald-200 text-xs">(+40 {t.pts})</span>
                       </span>
                     </button>
                     <button onClick={() => handleDecision(true)}
                       className="flex flex-col items-center gap-1.5 py-3.5 bg-amber-50 border-2 border-amber-300 text-amber-800 rounded-xl font-semibold text-sm hover:bg-amber-100 transition-colors">
                       <RefreshCw size={18} />
                       <span className="text-xs leading-tight text-center">
-                        Not Solved — Reopen<br />
-                        <span className="text-amber-600 text-xs">Send Back for Rework</span>
+                        {t.reopenWork}<br />
+                        <span className="text-amber-600 text-xs">{t.sendBackRework}</span>
                       </span>
                     </button>
                   </motion.div>
@@ -531,11 +545,16 @@ export default function ResolvedProofModal({
           )}
 
           {/* Community Hype + Citizen Comments (always accessible so neighbors can support & comment) */}
-          <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-3">
+          <div
+            ref={commentsSectionRef}
+            className={`bg-slate-50 border rounded-xl p-3.5 space-y-3 transition-all ${
+              focusComment ? "border-emerald-400 ring-2 ring-emerald-200" : "border-slate-200"
+            }`}
+          >
             <div className="flex items-center justify-between gap-2 flex-wrap">
               <div className="flex items-center gap-1.5 text-xs font-bold text-slate-800">
                 <MessageSquare size={13} className="text-emerald-600" />
-                <span>Community Support &amp; Comments ({(issue.comments ?? []).length})</span>
+                <span>{t.communitySupportComments} ({(issue.comments ?? []).length})</span>
               </div>
               {onConfirm && (
                 <button
@@ -549,7 +568,7 @@ export default function ResolvedProofModal({
                   }`}
                 >
                   <Flame size={12} />
-                  {hasConfirmed ? `Hyped (${issue.confirmations})` : `Hype Report (${issue.confirmations}) · +5 pts`}
+                  {hasConfirmed ? `${t.hypedBtn} (${issue.confirmations})` : `${t.hypeReportBtn} (${issue.confirmations}) · +5 ${t.pts}`}
                 </button>
               )}
             </div>
@@ -558,7 +577,7 @@ export default function ResolvedProofModal({
               <p className="text-xs text-slate-600 leading-relaxed bg-white border border-slate-200/80 rounded-lg px-2.5 py-2">
                 {issue.description}
                 <span className="block text-[11px] text-slate-400 mt-1">
-                  Reported by <strong className="text-slate-600">{issue.reportedBy}</strong> · 📍 {issue.landmark}
+                  {t.reportedByLabel} <strong className="text-slate-600">{issue.reportedBy}</strong> · 📍 {issue.landmark}
                 </span>
               </p>
             )}
@@ -590,10 +609,11 @@ export default function ResolvedProofModal({
                 className="flex items-center gap-2"
               >
                 <input
+                  ref={commentInputRef}
                   type="text"
                   value={commentText}
                   onChange={(e) => setCommentText(e.target.value)}
-                  placeholder="Add an update, landmark detail, or comment..."
+                  placeholder={t.commentPlaceholder}
                   className="flex-1 px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-400"
                 />
                 <button
@@ -601,7 +621,7 @@ export default function ResolvedProofModal({
                   disabled={!commentText.trim()}
                   className="px-3 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-45 text-white rounded-xl text-xs font-bold flex items-center gap-1 transition-colors flex-shrink-0"
                 >
-                  <Send size={12} /> Post
+                  <Send size={12} /> {t.postCommentBtn}
                 </button>
               </form>
             )}
@@ -613,7 +633,7 @@ export default function ResolvedProofModal({
               <button onClick={() => setShowHistory((h) => !h)}
                 className="flex items-center gap-1.5 text-xs text-slate-500 hover:text-slate-700 font-semibold transition-colors">
                 <History size={12} />
-                {showHistory ? "Hide" : "Show"} Audit Trail ({issue.history.length} entries)
+                {showHistory ? t.hideAuditTrail : t.showAuditTrail} ({issue.history.length} {t.entries})
               </button>
               <AnimatePresence>
                 {showHistory && (

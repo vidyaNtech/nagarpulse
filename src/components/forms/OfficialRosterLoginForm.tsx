@@ -467,7 +467,7 @@ export default function OfficialRosterLoginForm({ role, lang }: Props) {
                 isAuthority ? "text-amber-900" : "text-blue-900"
               }`}
             >
-              Official Municipal Roster Only
+              {t.officialRosterOnly}
             </span>
             <span
               className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
@@ -476,7 +476,7 @@ export default function OfficialRosterLoginForm({ role, lang }: Props) {
                   : "bg-blue-200/70 text-blue-900"
               }`}
             >
-              3FA Protected
+              {t.threeFaProtected}
             </span>
           </div>
           <p
@@ -484,7 +484,7 @@ export default function OfficialRosterLoginForm({ role, lang }: Props) {
               isAuthority ? "text-amber-700" : "text-blue-700"
             }`}
           >
-            Accounts are pre-provisioned by the Municipal Administration. Public self-registration is disabled.
+            {t.rosterDesc}
           </p>
         </div>
       </motion.div>
@@ -501,7 +501,7 @@ export default function OfficialRosterLoginForm({ role, lang }: Props) {
           }`}
         >
           <span>{step === 1 ? "1" : "✓"}</span>
-          <span>ID &amp; Password</span>
+          <span>{t.idAndPassword}</span>
         </div>
         <div className={`flex-1 h-0.5 ${step === 2 ? "bg-emerald-400" : "bg-slate-200"}`} />
         <div
@@ -514,7 +514,7 @@ export default function OfficialRosterLoginForm({ role, lang }: Props) {
           }`}
         >
           <span>2</span>
-          <span>Locked Mobile OTP</span>
+          <span>{t.lockedMobileOtp}</span>
         </div>
       </div>
 
@@ -523,7 +523,7 @@ export default function OfficialRosterLoginForm({ role, lang }: Props) {
           {/* Official Employee / Badge ID */}
           <div className="space-y-1.5">
             <label className="block text-xs font-semibold text-slate-600 uppercase tracking-wide">
-              Official Employee / Badge ID
+              {t.officialBadgeId}
             </label>
             <div className="relative">
               <BadgeCheck
@@ -614,11 +614,11 @@ export default function OfficialRosterLoginForm({ role, lang }: Props) {
               </>
             ) : sendingOtp ? (
               <>
-                <Loader2 size={15} className="animate-spin" /> Dispatching Official OTP…
+                <Loader2 size={15} className="animate-spin" /> {t.sendingOtp}
               </>
             ) : (
               <>
-                Verify ID &amp; Send Official OTP <ArrowRight size={16} />
+                {t.verifyIdSendOtp} <ArrowRight size={16} />
               </>
             )}
           </button>
@@ -726,7 +726,7 @@ export default function OfficialRosterLoginForm({ role, lang }: Props) {
                 onClick={resetToStep1}
                 className="flex items-center justify-center gap-1.5 px-3.5 py-3 bg-white border border-slate-200 text-slate-600 rounded-xl text-xs font-semibold hover:bg-slate-50 transition-colors"
               >
-                <ArrowLeft size={14} /> Back
+                <ArrowLeft size={14} /> {t.back}
               </button>
               <button
                 type="submit"
@@ -747,7 +747,7 @@ export default function OfficialRosterLoginForm({ role, lang }: Props) {
                   </>
                 ) : (
                   <>
-                    <Shield size={15} /> Complete Official Sign-In <ArrowRight size={15} />
+                    <Shield size={15} /> {t.completeOfficialSignIn} <ArrowRight size={15} />
                   </>
                 )}
               </button>
@@ -765,7 +765,7 @@ export default function OfficialRosterLoginForm({ role, lang }: Props) {
         >
           <span className="flex items-center gap-2 text-xs font-bold text-slate-700">
             <KeyRound size={13} className={isAuthority ? "text-amber-600" : "text-blue-600"} />
-            Verified Demo Roster (For Testing)
+            {t.verifiedDemoRoster}
           </span>
           {rosterOpen ? (
             <ChevronUp size={14} className="text-slate-400" />

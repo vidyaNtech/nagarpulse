@@ -1,13 +1,14 @@
 "use client";
 import { useState } from "react";
 import { motion } from "framer-motion";
-import { Role, Language } from "@/lib/types";
+import { Role } from "@/lib/types";
+import { useLanguage } from "@/lib/languageStore";
 import CivicShowcasePanel from "./CivicShowcasePanel";
 import AuthPanel from "./AuthPanel";
 
 export default function AuthLayout() {
   const [role, setRole] = useState<Role>("citizen");
-  const [lang, setLang] = useState<Language>("en");
+  const { lang, setLang } = useLanguage();
 
   return (
     <div className="min-h-screen flex flex-col lg:flex-row">

@@ -6,6 +6,9 @@ import { MapPin as MapPinType, STATUS_STAGES, IssueStatus } from "@/lib/mockData
 import { STATUS_CONFIG, CATEGORY_CONFIG, SEVERITY_CONFIG } from "@/lib/categoryConfig";
 import { MapFilters, isFilterDirty, clearIssueFiltersKeepingCity } from "@/lib/issueFilters";
 import { speakStatus } from "@/lib/voiceUtils";
+import { useLanguage } from "@/lib/languageStore";
+import { useSession } from "@/lib/session";
+import { isIssueOwnedByUser } from "@/lib/civicScore";
 
 interface Props {
   issues: MapPinType[];
@@ -30,6 +33,7 @@ function StageIndex(status: IssueStatus): number {
 }
 
 function WorkflowStepper({ status }: { status: IssueStatus }) {
+  const { stageLabel } = useLanguage();
   const current = StageIndex(status);
   const isReopened = status === "reopened";
   const activeCls = isReopened ? "border-orange-500 text-orange-600 shadow-md shadow-orange-100" : "border-emerald-500 text-emerald-600 shadow-md shadow-emerald-200";
@@ -60,7 +64,7 @@ function WorkflowStepper({ status }: { status: IssueStatus }) {
                   }`}
                   style={{ fontSize: "9px" }}
                 >
-                  {stage.label}
+                  {stageLabel(stage.key)}
                 </span>
               </div>
               {/* Connector */}
@@ -89,6 +93,10 @@ export default function MyReports({
   onPinFocus,
   onDelete,
 }: Props) {
+  const { user } = useSession();
+  const { lang, t, catLabel, statusLabel, sevLabel } = useLanguage();
+  const currentUserPhone = user?.mobile;
+  const currentUserId = user?.mobile ? `cit_${user.mobile}` : undefined;
   const [expanded, setExpanded] = useState<string | null>(selectedIssueId ?? issues[0]?.id ?? null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
@@ -105,8 +113,8 @@ export default function MyReports({
       <div className="p-8 text-center space-y-3">
         <p className="text-slate-400 text-sm">
           {totalMyCount && totalMyCount > 0
-            ? "No personal reports match the active city or filters."
-            : "No reports yet."}
+            ? t.noPersonalReportsMatch
+            : t.noReportsYet}
         </p>
         {isDirty && filters && onFiltersChange ? (
           <button
@@ -114,11 +122,11 @@ export default function MyReports({
             onClick={() => onFiltersChange(clearIssueFiltersKeepingCity(filters))}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-600 text-xs font-semibold rounded-lg transition-colors"
           >
-            <RotateCcw size={12} /> Reset Filters
+            <RotateCcw size={12} /> {t.resetFilters}
           </button>
         ) : (
           <p className="text-xs text-slate-400 mt-1">
-            Tap <strong>+ Report Civic Issue</strong> to get started.
+            {t.tapReportToStart}
           </p>
         )}
       </div>
@@ -129,7 +137,7 @@ export default function MyReports({
     <div className="p-3 space-y-3">
       <div className="flex items-center justify-between">
         <p className="text-xs font-semibold text-slate-500 uppercase tracking-wide">
-          Your Submissions ({issues.length}{totalMyCount !== undefined && totalMyCount !== issues.length ? ` of ${totalMyCount}` : ""})
+          {t.yourSubmissions} ({issues.length}{totalMyCount !== undefined && totalMyCount !== issues.length ? ` / ${totalMyCount}` : ""})
         </p>
         {isDirty && filters && onFiltersChange && (
           <button
@@ -137,7 +145,7 @@ export default function MyReports({
             onClick={() => onFiltersChange(clearIssueFiltersKeepingCity(filters))}
             className="text-xs text-slate-500 hover:text-slate-700 font-semibold flex items-center gap-1"
           >
-            <RotateCcw size={10} /> Reset
+            <RotateCcw size={10} /> {t.reset}
           </button>
         )}
       </div>
@@ -146,6 +154,7 @@ export default function MyReports({
         const isExpanded = expanded === issue.id;
         const isSelected = selectedIssueId === issue.id;
         const isReopenedCtx = issue.status === "reopened";
+        const isOwner = isIssueOwnedByUser(issue, currentUserPhone, currentUserId);
         const catCfg = CATEGORY_CONFIG[issue.category];
         const statusCfg = STATUS_CONFIG[issue.status];
         const sevCfg = SEVERITY_CONFIG[issue.severity];
@@ -175,7 +184,7 @@ export default function MyReports({
                       className="flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold"
                       style={{ color: catCfg.color, background: catCfg.bg }}
                     >
-                      {catCfg.label}
+                      {catLabel(issue.category)}
                     </span>
                   </div>
                   <p className="text-sm font-semibold text-slate-900 leading-snug truncate">
@@ -187,7 +196,7 @@ export default function MyReports({
                   className="px-2 py-1 rounded-full text-xs font-bold flex-shrink-0"
                   style={{ color: statusCfg.color, background: statusCfg.bg }}
                 >
-                  {statusCfg.label}
+                  {statusLabel(issue.status)}
                 </span>
               </div>
             </button>
@@ -200,10 +209,10 @@ export default function MyReports({
                     className="px-2 py-0.5 rounded-full text-xs font-bold"
                     style={{ color: sevCfg.color, background: sevCfg.bg }}
                   >
-                    {sevCfg.label}
+                    {sevLabel(issue.severity)}
                   </span>
                   <span className="text-xs text-slate-500">
-                    {issue.confirmations} community confirmations
+                    {issue.confirmations} {t.confirmationsCount}
                   </span>
                 </div>
 
@@ -213,24 +222,24 @@ export default function MyReports({
                   <div className="mt-2.5 flex items-center justify-between gap-2 bg-indigo-50 border border-indigo-200 rounded-lg px-2.5 py-1.5 text-[11px] text-indigo-900">
                     <span className="flex items-center gap-1 font-semibold">
                       <Sparkles size={11} className="text-indigo-600" />
-                      AI Est: ₹{issue.aiAnalysis.estimatedTotalCostInr.toLocaleString("en-IN")} · {issue.aiAnalysis.workforce.totalWorkers} workers
+                      AI: ₹{issue.aiAnalysis.estimatedTotalCostInr.toLocaleString("en-IN")} · {issue.aiAnalysis.workforce.totalWorkers} {t.aiWorkersUnit}
                     </span>
                     <span className="font-mono text-[10px] text-indigo-600">
-                      Ward #{issue.aiAnalysis.locationBreakdown.wardNumber}
+                      #{issue.aiAnalysis.locationBreakdown.wardNumber}
                     </span>
                   </div>
                 )}
 
                 {isReopenedCtx && (
                   <p className="mt-2 text-xs font-bold text-orange-700 bg-orange-50 border border-orange-200 rounded-lg px-2.5 py-1.5">
-                    ↩ Returned for rework — authority asked for correction{issue.rejectionNote ? `: ${issue.rejectionNote}` : ""}
+                    ↩ {t.returnedForRework}{issue.rejectionNote ? `: ${issue.rejectionNote}` : ""}
                   </p>
                 )}
 
                 <div className="mt-3 flex gap-2 flex-wrap">
                   {/* Speak status */}
                   <button
-                    onClick={() => speakStatus(issue.title, issue.status, "en")}
+                    onClick={() => speakStatus(issue.title, statusLabel(issue.status), lang)}
                     className="flex items-center justify-center gap-1.5 px-3 py-2 bg-sky-50 text-sky-700 border border-sky-200 rounded-xl text-xs font-semibold hover:bg-sky-100 transition-colors"
                     title="Read status aloud"
                   >
@@ -242,7 +251,7 @@ export default function MyReports({
                     onClick={() => onPinFocus(issue)}
                     className="flex-1 flex items-center justify-center gap-1.5 py-2 bg-slate-100 text-slate-700 rounded-xl text-xs font-semibold hover:bg-slate-200 transition-colors"
                   >
-                    <Eye size={13} /> Map
+                    <Eye size={13} /> {t.mapBtn}
                   </button>
 
                   {/* Details / Triple Sign-Off Modal */}
@@ -255,21 +264,21 @@ export default function MyReports({
                     }`}
                   >
                     <Eye size={13} />
-                    {issue.status === "pending_approval" ? "Verify & Close" : "Details & AI"}
+                    {issue.status === "pending_approval" ? t.verifyAndClose : t.detailsAndAi}
                   </button>
 
-                  {/* Delete Report for non-closed owned reports */}
-                  {onDelete && issue.status !== "resolved" && (
+                  {/* Strict Owner-Only Delete Report for non-closed owned reports */}
+                  {onDelete && isOwner && issue.status !== "resolved" && (
                     confirmDeleteId === issue.id ? (
                       <div className="w-full flex items-center justify-between gap-2 bg-red-50 border border-red-200 rounded-xl px-3 py-2">
-                        <span className="text-[11px] font-bold text-red-800">Delete this report?</span>
+                        <span className="text-[11px] font-bold text-red-800">{t.confirmPermanentDelete}</span>
                         <div className="flex gap-1.5">
                           <button
                             type="button"
                             onClick={() => setConfirmDeleteId(null)}
                             className="px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-xs font-semibold text-slate-600"
                           >
-                            Cancel
+                            {t.cancel}
                           </button>
                           <button
                             type="button"
@@ -279,7 +288,7 @@ export default function MyReports({
                             }}
                             className="px-2.5 py-1 rounded-lg bg-red-600 text-white text-xs font-bold hover:bg-red-700"
                           >
-                            Confirm
+                            {t.yesDelete}
                           </button>
                         </div>
                       </div>
@@ -288,9 +297,9 @@ export default function MyReports({
                         type="button"
                         onClick={() => setConfirmDeleteId(issue.id)}
                         className="flex items-center justify-center gap-1 px-2.5 py-2 bg-red-50 border border-red-200 text-red-700 rounded-xl text-xs font-semibold hover:bg-red-100 transition-colors"
-                        title="Delete Report"
+                        title={t.deleteReport}
                       >
-                        <Trash2 size={13} /> Delete
+                        <Trash2 size={13} /> {t.deleteReport}
                       </button>
                     )
                   )}

@@ -93,6 +93,7 @@ export interface IssueComment {
   id: string;
   at: string;
   by: string;
+  authorPhone?: string;
   text: string;
 }
 
@@ -103,6 +104,12 @@ export interface AiMaterialItem {
   lineTotalInr: number;
 }
 
+export interface AiFundAuditRuleResult {
+  rule: string;
+  status: "pass" | "watch" | "flagged";
+  detail: string;
+}
+
 export interface AiFundMisuseAudit {
   status: "normal" | "watch" | "flagged";
   baselineEstimateInr: number;
@@ -110,6 +117,7 @@ export interface AiFundMisuseAudit {
   variancePct?: number;
   excessInr?: number;
   summary: string;
+  auditRules?: AiFundAuditRuleResult[];
 }
 
 export interface AiIssueAnalysis {
@@ -182,7 +190,7 @@ export const MOCK_ISSUES: MapPin[] = [
     title: "Deep Pothole on Bogadi Main Road",
     rootCause: "Heavy Rain Erosion", landmark: "Near Kuvempunagar Bus Stand",
     severity: "critical", priority: "critical_sla", status: "work_in_progress", confirmations: 11,
-    reportedBy: "Ramesh K.", reportedByMobile: "7337760591", reporterId: "seed_comm_1", reporterPhone: "7337760591",
+    reportedBy: "Ramesh K.", reportedByMobile: "9000000001", reporterId: "seed_comm_1", reporterPhone: "9000000001",
     reportedAt: hoursAgo(10),
     description: "Large pothole approximately 2ft wide blocking left lane near bus stand. Multiple two-wheelers have already fallen.",
     x: 310, y: 265, lat: 12.3098, lng: 76.6553,
@@ -203,7 +211,7 @@ export const MOCK_ISSUES: MapPin[] = [
     title: "Open Manhole Post Road Work",
     rootCause: "Improper Post-Repair Closing", landmark: "12th Cross, Kuvempunagar",
     severity: "high", priority: "urgent", status: "assigned", confirmations: 7,
-    reportedBy: "Suma D.", reportedByMobile: "8431336530", reporterId: "seed_comm_2", reporterPhone: "8431336530",
+    reportedBy: "Suma D.", reportedByMobile: "9000000002", reporterId: "seed_comm_2", reporterPhone: "9000000002",
     reportedAt: hoursAgo(18),
     description: "Drainage trench dug for pipe-laying left open without barricade for 2 days.",
     x: 420, y: 310, lat: 12.3085, lng: 76.6580,
@@ -222,7 +230,7 @@ export const MOCK_ISSUES: MapPin[] = [
     title: "3 Consecutive Streetlights Non-Functional",
     rootCause: "Cable Fault", landmark: "Near Infosys Road Junction",
     severity: "high", priority: "urgent", status: "proof_uploaded", confirmations: 14,
-    reportedBy: "Arjun M.", reportedByMobile: "8431344179", reporterId: "seed_comm_3", reporterPhone: "8431344179",
+    reportedBy: "Arjun M.", reportedByMobile: "9000000003", reporterId: "seed_comm_3", reporterPhone: "9000000003",
     reportedAt: hoursAgo(32),
     description: "Street from 8th Cross to 10th Cross completely dark after 8pm. Safety hazard.",
     x: 540, y: 220, lat: 12.3140, lng: 76.6610,
@@ -247,7 +255,7 @@ export const MOCK_ISSUES: MapPin[] = [
     title: "Garbage Dump Overflowing — 3 Days",
     rootCause: "Collection Vehicle Skipped Route", landmark: "Ward 24 Market, Kuvempunagar",
     severity: "high", priority: "normal", status: "resolved", confirmations: 22,
-    reportedBy: "Priya S.", reportedByMobile: "7337760591", reporterId: "seed_comm_4", reporterPhone: "7337760591",
+    reportedBy: "Priya S.", reportedByMobile: "9000000004", reporterId: "seed_comm_4", reporterPhone: "9000000004",
     reportedAt: hoursAgo(68),
     description: "Main market garbage bin overflowing for 3 consecutive days. Health hazard.",
     x: 350, y: 390, lat: 12.3062, lng: 76.6530,
@@ -266,7 +274,7 @@ export const MOCK_ISSUES: MapPin[] = [
     title: "Traffic Circle Chokepoint — Illegal Parking",
     rootCause: "Illegal Parking", landmark: "Kuvempunagar Circle",
     severity: "medium", priority: "normal", status: "resolved", confirmations: 18,
-    reportedBy: "Ramesh K.", reportedByMobile: "8431336530", reporterId: "seed_comm_5", reporterPhone: "8431336530",
+    reportedBy: "Ramesh K.", reportedByMobile: "9000000005", reporterId: "seed_comm_5", reporterPhone: "9000000005",
     reportedAt: hoursAgo(70),
     description: "Commercial vehicles illegally parked inside the circle causing peak-hour gridlock.",
     x: 460, y: 160, lat: 12.3155, lng: 76.6498,
@@ -283,7 +291,7 @@ export const MOCK_ISSUES: MapPin[] = [
     title: "Flyover Railing Structural Damage",
     rootCause: "Impact Damage from Heavy Vehicle", landmark: "Bogadi-Kuvempunagar Flyover",
     severity: "critical", priority: "critical_sla", status: "submitted", confirmations: 3,
-    reportedBy: "Kiran T.", reportedByMobile: "8431344179", reporterId: "seed_comm_6", reporterPhone: "8431344179",
+    reportedBy: "Kiran T.", reportedByMobile: "9000000006", reporterId: "seed_comm_6", reporterPhone: "9000000006",
     reportedAt: hoursAgo(3),
     description: "Concrete railing on south side of flyover has 2m section collapsed after truck collision.",
     x: 580, y: 340, lat: 12.3010, lng: 76.6620,
@@ -296,7 +304,7 @@ export const MOCK_ISSUES: MapPin[] = [
     title: "Cluster of Potholes Post-Monsoon",
     rootCause: "Bitumen Wash-Off", landmark: "Vijayanagar Extension Link Road",
     severity: "medium", priority: "normal", status: "reopened", confirmations: 9,
-    reportedBy: "Nisha P.", reportedByMobile: "7337760591", reporterId: "seed_comm_7", reporterPhone: "7337760591",
+    reportedBy: "Nisha P.", reportedByMobile: "9000000007", reporterId: "seed_comm_7", reporterPhone: "9000000007",
     reportedAt: hoursAgo(42),
     description: "Post-monsoon pothole cluster spanning 50m stretch near the water tank.",
     x: 240, y: 340, lat: 12.3072, lng: 76.6478,
@@ -318,7 +326,7 @@ export const MOCK_ISSUES: MapPin[] = [
     title: "Silt Blockage Causing Street Flooding",
     rootCause: "Silt Blockage", landmark: "5th Main, Behind Kuvempunagar Park",
     severity: "high", priority: "urgent", status: "proof_uploaded", confirmations: 16,
-    reportedBy: "Ramesh K.", reportedByMobile: "8431336530", reporterId: "seed_comm_8", reporterPhone: "8431336530",
+    reportedBy: "Ramesh K.", reportedByMobile: "9000000008", reporterId: "seed_comm_8", reporterPhone: "9000000008",
     reportedAt: hoursAgo(28),
     description: "Storm drain silted causing street flooding during rain. 3 houses affected.",
     x: 390, y: 450, lat: 12.3045, lng: 76.6558,
@@ -338,7 +346,7 @@ export const MOCK_ISSUES: MapPin[] = [
     title: "Severe Road Cave-In on Nehru Nagar Main",
     rootCause: "Heavy Rain Erosion", landmark: "Near Nehru Nagar Circle, Ward 22",
     severity: "critical", priority: "critical_sla", status: "work_in_progress", confirmations: 9,
-    reportedBy: "Ramesh K.", reportedByMobile: "8431344179", reporterId: "seed_comm_9", reporterPhone: "8431344179",
+    reportedBy: "Ramesh K.", reportedByMobile: "9000000009", reporterId: "seed_comm_9", reporterPhone: "9000000009",
     reportedAt: hoursAgo(7),
     description: "Deep road depression near Nehru Nagar Circle slowing morning bus and two-wheeler traffic.",
     x: 340, y: 260, lat: 13.9284, lng: 75.5656,
@@ -358,7 +366,7 @@ export const MOCK_ISSUES: MapPin[] = [
     title: "Nehru Nagar 4th Cross Streetlights Out",
     rootCause: "Cable Fault", landmark: "4th Cross, Nehru Nagar",
     severity: "high", priority: "urgent", status: "submitted", confirmations: 6,
-    reportedBy: "Ramesh K.", reportedByMobile: "7337760591", reporterId: "seed_comm_10", reporterPhone: "7337760591",
+    reportedBy: "Ramesh K.", reportedByMobile: "9000000010", reporterId: "seed_comm_10", reporterPhone: "9000000010",
     reportedAt: hoursAgo(2),
     description: "Four consecutive LED poles unlit since yesterday evening creating visibility hazard.",
     x: 290, y: 310, lat: 13.9273, lng: 75.5641,
@@ -371,7 +379,7 @@ export const MOCK_ISSUES: MapPin[] = [
     title: "Blocked Storm Drain Near Vinobanagar",
     rootCause: "Silt Blockage", landmark: "100ft Road, Vinobanagar",
     severity: "high", priority: "urgent", status: "assigned", confirmations: 12,
-    reportedBy: "Anitha M.", reportedByMobile: "8431336530", reporterId: "seed_comm_11", reporterPhone: "8431336530",
+    reportedBy: "Anitha M.", reportedByMobile: "9000000011", reporterId: "seed_comm_11", reporterPhone: "9000000011",
     reportedAt: hoursAgo(14),
     description: "Stormwater culvert silted causing water stagnation along the pedestrian stretch.",
     x: 470, y: 210, lat: 13.9402, lng: 75.5754,
@@ -386,7 +394,7 @@ export const MOCK_ISSUES: MapPin[] = [
     title: "Sagar Road Market Waste Cleared",
     rootCause: "Collection Vehicle Skipped Route", landmark: "Sagar Road Market Junction",
     severity: "medium", priority: "normal", status: "resolved", confirmations: 10,
-    reportedBy: "Manoj K.", reportedByMobile: "8431344179", reporterId: "seed_comm_12", reporterPhone: "8431344179",
+    reportedBy: "Manoj K.", reportedByMobile: "9000000012", reporterId: "seed_comm_12", reporterPhone: "9000000012",
     reportedAt: hoursAgo(52),
     description: "Overflowing roadside waste bin near Sagar Road bus stop.",
     x: 250, y: 380, lat: 13.9205, lng: 75.5608,
@@ -404,7 +412,7 @@ export const MOCK_ISSUES: MapPin[] = [
     title: "Waterlogged Crater Near Jayanagar 4th Block Complex",
     rootCause: "Heavy Rain Erosion", landmark: "4th Block Shopping Complex, Jayanagar",
     severity: "high", priority: "urgent", status: "submitted", confirmations: 7,
-    reportedBy: "Kavitha S.", reportedByMobile: "7337760591", reporterId: "seed_comm_13", reporterPhone: "7337760591",
+    reportedBy: "Kavitha S.", reportedByMobile: "9000000013", reporterId: "seed_comm_13", reporterPhone: "9000000013",
     reportedAt: hoursAgo(4),
     description: "Deep crater collecting stormwater at the bus bay turn, forcing buses onto the median.",
     x: 410, y: 290, lat: 12.9299, lng: 77.5832,
@@ -418,7 +426,7 @@ export const MOCK_ISSUES: MapPin[] = [
     title: "Blocked Stormwater Inlet on Koramangala 80ft Road",
     rootCause: "Silt Blockage", landmark: "Near Sony World Signal, Koramangala",
     severity: "critical", priority: "critical_sla", status: "submitted", confirmations: 10,
-    reportedBy: "Darshan R.", reportedByMobile: "8431336530", reporterId: "seed_comm_14", reporterPhone: "8431336530",
+    reportedBy: "Darshan R.", reportedByMobile: "9000000014", reporterId: "seed_comm_14", reporterPhone: "9000000014",
     reportedAt: hoursAgo(2),
     description: "Stormwater grate choked with silt and plastic debris causing knee-deep pooling.",
     x: 520, y: 350, lat: 12.9352, lng: 77.6245,
@@ -433,7 +441,7 @@ export const MOCK_ISSUES: MapPin[] = [
     title: "Mangaluru Hampankatta Drain Overflow",
     rootCause: "Silt Blockage", landmark: "Hampankatta Signal Circle",
     severity: "high", priority: "urgent", status: "resolved", confirmations: 14,
-    reportedBy: "Shreya P.", reportedByMobile: "8431344179", reporterId: "seed_comm_15", reporterPhone: "8431344179",
+    reportedBy: "Shreya P.", reportedByMobile: "9000000015", reporterId: "seed_comm_15", reporterPhone: "9000000015",
     reportedAt: hoursAgo(40),
     description: "Pre-monsoon silt cleared along Hampankatta junction.",
     x: 380, y: 270, lat: 12.8698, lng: 74.8430,
@@ -450,7 +458,7 @@ export const MOCK_ISSUES: MapPin[] = [
     title: "Hubballi Vidyanagar Pothole Patching",
     rootCause: "Bitumen Wash-Off", landmark: "PB Road Near BVB Campus",
     severity: "medium", priority: "urgent", status: "proof_uploaded", confirmations: 8,
-    reportedBy: "Praveen K.", reportedByMobile: "8618130718", reporterId: "seed_comm_16", reporterPhone: "8618130718",
+    reportedBy: "Praveen K.", reportedByMobile: "9000000016", reporterId: "seed_comm_16", reporterPhone: "9000000016",
     reportedAt: hoursAgo(30),
     description: "Two-lane patch near campus gate restored; awaiting District Authority verify.",
     x: 320, y: 250, lat: 15.3780, lng: 75.1180,
@@ -467,7 +475,7 @@ export const MOCK_ISSUES: MapPin[] = [
     title: "Belagavi Tilakwadi Feeder Pole Outage",
     rootCause: "Cable Fault", landmark: "Tilakwadi 1st Gate Cross",
     severity: "high", priority: "critical_sla", status: "submitted", confirmations: 6,
-    reportedBy: "Sneha R.", reportedByMobile: "7337760591", reporterId: "seed_comm_17", reporterPhone: "7337760591",
+    reportedBy: "Sneha R.", reportedByMobile: "9000000017", reporterId: "seed_comm_17", reporterPhone: "9000000017",
     reportedAt: hoursAgo(20),
     description: "Feeder line tripped after windstorm near Tilakwadi gate.",
     x: 410, y: 240, lat: 15.8280, lng: 74.5050,
@@ -514,7 +522,7 @@ export const REWARDS: Reward[] = [
   {
     id: "r1",
     title: "Property Tax Rebate Voucher",
-    description: "5% rebate on annual property tax. Valid until March 2025.",
+    description: "5% rebate on annual property tax. Valid until March 2027.",
     pointsCost: 2000,
     icon: "🏛️",
     available: false,

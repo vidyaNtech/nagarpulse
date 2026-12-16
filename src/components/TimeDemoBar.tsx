@@ -1,6 +1,7 @@
 "use client";
 import { motion } from "framer-motion";
 import { FastForward, RotateCcw, Clock } from "lucide-react";
+import { useLanguage } from "@/lib/languageStore";
 
 interface Props {
   simOffset: number;                       // milliseconds of simulated time added
@@ -16,6 +17,7 @@ function fmt(ms: number): string {
 }
 
 export default function TimeDemoBar({ simOffset, onAdvance, onReset }: Props) {
+  const { t } = useLanguage();
   const isSimulated = simOffset > 0;
 
   return (
@@ -25,7 +27,7 @@ export default function TimeDemoBar({ simOffset, onAdvance, onReset }: Props) {
       className="flex items-center gap-2 px-4 py-1.5 bg-indigo-950/90 backdrop-blur-sm border-b border-indigo-800/60 text-xs text-indigo-200"
     >
       <Clock size={12} className="text-indigo-400 flex-shrink-0" />
-      <span className="font-semibold text-indigo-300 mr-1">Demo Time Warp</span>
+      <span className="font-semibold text-indigo-300 mr-1">{t.demoTimeWarp}</span>
 
       {/* Current offset indicator */}
       <span

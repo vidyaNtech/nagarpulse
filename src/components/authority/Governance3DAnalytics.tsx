@@ -5,6 +5,7 @@ import {
 } from "lucide-react";
 import { MapPin } from "@/lib/mockData";
 import { getSlaInfo } from "@/lib/slaUtils";
+import { useLanguage } from "@/lib/languageStore";
 
 interface Props {
   issues: MapPin[];
@@ -119,6 +120,84 @@ const FEATURED_DISTRICTS: { id: string; label: string; aliases: string[] }[] = [
   { id: "belagavi",        label: "Belagavi",        aliases: ["Belagavi", "Belgaum"] },
 ];
 
+const ANALYTICS_I18N: Record<"en" | "kn" | "hi", Record<string, string>> = {
+  en: {
+    header: "Dual Interactive 3D Governance Analytics",
+    liveSynced: "Live Synced",
+    ticketsUnit: "Tickets",
+    dragHint: "Drag either 3D stage to orbit perspective · Hover pillars for real-time metrics",
+    iso: "Isometric",
+    top: "Top-Angle",
+    front: "Front",
+    reset: "Reset",
+    chart1Badge: "Chart 1 · Jurisdiction Focus",
+    chart1Title: "District — 7-Stage Status 3D Breakdown",
+    districtTickets: "District Tickets",
+    hoverInspectHint: "Hover or click any 3D pillar to inspect & jump to Triage",
+    estPrefix: "Est.",
+    chart2Badge: "Chart 2 · Statewide Benchmarking",
+    chart2Title: "All-Districts 3D Comparison (Resolved vs Pending vs Overdue)",
+    grouped: "Grouped",
+    stacked: "Stacked",
+    liveAcross: "Live across Bengaluru, Mysuru, Shivamogga, Mangaluru, Hubballi-Dharwad & Belagavi",
+    resolvedWord: "Resolved",
+    activeWord: "Pending / Active",
+    overdueWord: "Overdue SLA",
+    totalWord: "total",
+    autoUpdates: "Auto-updates on every ticket transition",
+  },
+  kn: {
+    header: "ದ್ವಿ-ಸಂವಾದಾತ್ಮಕ 3D ಆಡಳಿತ ವಿಶ್ಲೇಷಣೆ",
+    liveSynced: "ನೇರ ಸಿಂಕ್",
+    ticketsUnit: "ಟಿಕೆಟ್‌ಗಳು",
+    dragHint: "ದೃಷ್ಟಿಕೋನ ಬದಲಾಯಿಸಲು 3D ವೇದಿಕೆಯನ್ನು ಎಳೆಯಿರಿ · ನೇರ ಅಂಕಿಅಂಶಗಳಿಗಾಗಿ ಸ್ತಂಭಗಳ ಮೇಲೆ ಹೋವರ್ ಮಾಡಿ",
+    iso: "ಐಸೋಮೆಟ್ರಿಕ್",
+    top: "ಮೇಲ್ನೋಟ",
+    front: "ಮುಂಭಾಗ",
+    reset: "ಮರುಹೊಂದಿಸಿ",
+    chart1Badge: "ಚಾರ್ಟ್ 1 · ಜಿಲ್ಲಾ ವ್ಯಾಪ್ತಿ",
+    chart1Title: "ಜಿಲ್ಲೆ — 7-ಹಂತದ ಸ್ಥಿತಿ 3D ವಿವರಣೆ",
+    districtTickets: "ಜಿಲ್ಲಾ ಟಿಕೆಟ್‌ಗಳು",
+    hoverInspectHint: "ಪರಿಶೀಲಿಸಲು ಮತ್ತು ಟ್ರಯಾಜ್‌ಗೆ ತೆರಳಲು ಯಾವುದೇ 3D ಸ್ತಂಭವನ್ನು ಕ್ಲಿಕ್ ಮಾಡಿ",
+    estPrefix: "ಅಂದಾಜು",
+    chart2Badge: "ಚಾರ್ಟ್ 2 · ರಾಜ್ಯಾದ್ಯಂತ ಹೋಲಿಕೆ",
+    chart2Title: "ಎಲ್ಲಾ ಜಿಲ್ಲೆಗಳ 3D ಹೋಲಿಕೆ (ಪರಿಹರಿಸಿದ vs ಬಾಕಿ vs ಮೀರಿದ SLA)",
+    grouped: "ಗುಂಪು",
+    stacked: "ಸಂಚಿತ",
+    liveAcross: "ಬೆಂಗಳೂರು, ಮೈಸೂರು, ಶಿವಮೊಗ್ಗ, ಮಂಗಳೂರು, ಹುಬ್ಬಳ್ಳಿ-ಧಾರವಾಡ ಮತ್ತು ಬೆಳಗಾವಿ ನೇರ ಡೇಟಾ",
+    resolvedWord: "ಪರಿಹರಿಸಲಾಗಿದೆ",
+    activeWord: "ಬಾಕಿ / ಪ್ರಗತಿಯಲ್ಲಿದೆ",
+    overdueWord: "SLA ಮೀರಿದೆ",
+    totalWord: "ಒಟ್ಟು",
+    autoUpdates: "ಪ್ರತಿ ಟಿಕೆಟ್ ಬದಲಾವಣೆಯಲ್ಲಿ ಸ್ವಯಂ-ನವೀಕರಣಗೊಳ್ಳುತ್ತದೆ",
+  },
+  hi: {
+    header: "दोहरा इंटरैक्टिव 3D शासन विश्लेषण",
+    liveSynced: "लाइव सिंक",
+    ticketsUnit: "टिकट",
+    dragHint: "कोण बदलने के लिए 3D स्टेज खींचें · लाइव आंकड़ों के लिए स्तंभों पर होवर करें",
+    iso: "आइसोमेट्रिक",
+    top: "शीर्ष-कोण",
+    front: "सामने",
+    reset: "रीसेट",
+    chart1Badge: "चार्ट 1 · क्षेत्राधिकार फोकस",
+    chart1Title: "ज़िला — 7-चरण स्थिति 3D विवरण",
+    districtTickets: "ज़िला टिकट",
+    hoverInspectHint: "जांचने और ट्राइएज पर जाने के लिए किसी भी 3D स्तंभ पर क्लिक करें",
+    estPrefix: "अनुमानित",
+    chart2Badge: "चार्ट 2 · राज्यव्यापी तुलना",
+    chart2Title: "सभी ज़िलों की 3D तुलना (निस्तारित vs लंबित vs अतिदेय SLA)",
+    grouped: "समूहीकृत",
+    stacked: "स्टैक्ड",
+    liveAcross: "बेंगलुरु, मैसूरु, शिवमोग्गा, मंगलुरु, हुबली-धारवाड़ और बेलगावी से लाइव",
+    resolvedWord: "निस्तारित",
+    activeWord: "लंबित / सक्रिय",
+    overdueWord: "अतिदेय SLA",
+    totalWord: "कुल",
+    autoUpdates: "प्रत्येक टिकट बदलाव पर स्वतः अपडेट होता है",
+  },
+};
+
 export default function Governance3DAnalytics({
   issues,
   authorityDistrictId,
@@ -126,6 +205,8 @@ export default function Governance3DAnalytics({
   simOffset = 0,
   onFilterTriage,
 }: Props) {
+  const { lang, statusLabel, slaLabel } = useLanguage();
+  const a11y = ANALYTICS_I18N[lang] ?? ANALYTICS_I18N.en;
   // Interactive 3D camera rotation (drag to orbit)
   const [rotX, setRotX] = useState(22);
   const [rotY, setRotY] = useState(-24);
@@ -190,8 +271,8 @@ export default function Governance3DAnalytics({
     return [
       {
         key: "submitted",
-        label: "Submitted",
-        shortLabel: "Subm.",
+        label: statusLabel("submitted"),
+        shortLabel: statusLabel("submitted").slice(0, 7),
         value: submitted.length,
         budgetInr: sumCost(submitted),
         frontColor: "linear-gradient(180deg,#ef4444,#b91c1c)",
@@ -200,8 +281,8 @@ export default function Governance3DAnalytics({
       },
       {
         key: "assigned",
-        label: "Assigned",
-        shortLabel: "Assign",
+        label: statusLabel("assigned"),
+        shortLabel: statusLabel("assigned").slice(0, 7),
         value: assigned.length,
         budgetInr: sumCost(assigned),
         frontColor: "linear-gradient(180deg,#8b5cf6,#6d28d9)",
@@ -210,8 +291,8 @@ export default function Governance3DAnalytics({
       },
       {
         key: "work_in_progress",
-        label: "In Progress",
-        shortLabel: "Active",
+        label: statusLabel("work_in_progress"),
+        shortLabel: statusLabel("work_in_progress").slice(0, 7),
         value: inProgress.length,
         budgetInr: sumCost(inProgress),
         frontColor: "linear-gradient(180deg,#3b82f6,#1d4ed8)",
@@ -220,8 +301,8 @@ export default function Governance3DAnalytics({
       },
       {
         key: "proof_uploaded",
-        label: "Pending Authority Check",
-        shortLabel: "AuthChk",
+        label: statusLabel("proof_uploaded"),
+        shortLabel: statusLabel("proof_uploaded").slice(0, 7),
         value: authCheck.length,
         budgetInr: sumCost(authCheck),
         frontColor: "linear-gradient(180deg,#06b6d4,#0e7490)",
@@ -230,8 +311,8 @@ export default function Governance3DAnalytics({
       },
       {
         key: "pending_approval",
-        label: "Pending Citizen Sign-Off",
-        shortLabel: "CitSign",
+        label: statusLabel("pending_approval"),
+        shortLabel: statusLabel("pending_approval").slice(0, 7),
         value: citizenSign.length,
         budgetInr: sumCost(citizenSign),
         frontColor: "linear-gradient(180deg,#a855f7,#7e22ce)",
@@ -240,8 +321,8 @@ export default function Governance3DAnalytics({
       },
       {
         key: "at_risk",
-        label: "Overdue SLA",
-        shortLabel: "Overdue",
+        label: slaLabel("breached"),
+        shortLabel: slaLabel("breached").slice(0, 7),
         value: overdue.length,
         budgetInr: sumCost(overdue),
         frontColor: "linear-gradient(180deg,#f59e0b,#b45309)",
@@ -250,8 +331,8 @@ export default function Governance3DAnalytics({
       },
       {
         key: "resolved",
-        label: "Closed / Resolved",
-        shortLabel: "Closed",
+        label: statusLabel("resolved"),
+        shortLabel: statusLabel("resolved").slice(0, 7),
         value: resolved.length,
         budgetInr: sumCost(resolved),
         frontColor: "linear-gradient(180deg,#10b981,#047857)",
@@ -259,7 +340,7 @@ export default function Governance3DAnalytics({
         sideColor: "#065f46",
       },
     ];
-  }, [myDistrictIssues, simOffset]);
+  }, [myDistrictIssues, simOffset, statusLabel, slaLabel]);
 
   const maxStatusCount = Math.max(1, ...statusBars.map((b) => b.value));
 
@@ -313,23 +394,23 @@ export default function Governance3DAnalytics({
           <div className="flex items-center gap-2">
             <Box size={17} className="text-indigo-600" />
             <h2 className="text-sm font-extrabold text-slate-900">
-              Dual Interactive 3D Governance Analytics
+              {a11y.header}
             </h2>
             <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
-              Live Synced ({issues.length} Tickets)
+              {a11y.liveSynced} ({issues.length} {a11y.ticketsUnit})
             </span>
           </div>
           <p className="text-xs text-slate-500 mt-0.5 flex items-center gap-1.5">
             <Move3d size={12} className="text-indigo-500" />
-            Drag either 3D stage to orbit perspective · Hover pillars for real-time metrics
+            {a11y.dragHint}
           </p>
         </div>
 
         <div className="flex items-center gap-1.5 flex-wrap">
           {[
-            { label: "Isometric", x: 22, y: -24 },
-            { label: "Top-Angle", x: 38, y: -12 },
-            { label: "Front", x: 10, y: 0 },
+            { label: a11y.iso, x: 22, y: -24 },
+            { label: a11y.top, x: 38, y: -12 },
+            { label: a11y.front, x: 10, y: 0 },
           ].map((preset) => (
             <button
               key={preset.label}
@@ -351,7 +432,7 @@ export default function Governance3DAnalytics({
             }}
             className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-600 hover:bg-slate-50"
           >
-            <RotateCcw size={11} /> Reset
+            <RotateCcw size={11} /> {a11y.reset}
           </button>
         </div>
       </div>
@@ -363,14 +444,14 @@ export default function Governance3DAnalytics({
           <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between gap-2 flex-wrap">
             <div>
               <span className="text-[10px] font-extrabold uppercase tracking-widest text-amber-600">
-                Chart 1 · Jurisdiction Focus
+                {a11y.chart1Badge}
               </span>
               <h3 className="text-sm font-extrabold text-slate-900">
-                {authorityDistrictName} District — 7-Stage Status 3D Breakdown
+                {authorityDistrictName} {a11y.chart1Title}
               </h3>
             </div>
             <span className="px-2.5 py-1 rounded-full text-xs font-black bg-amber-50 text-amber-800 border border-amber-200 tabular-nums">
-              {myDistrictIssues.length} District Tickets
+              {myDistrictIssues.length} {a11y.districtTickets}
             </span>
           </div>
 
@@ -388,9 +469,9 @@ export default function Governance3DAnalytics({
                     <p className="font-extrabold text-slate-900">{hoveredStatus.label}</p>
                     <p className="text-[11px] text-slate-500">
                       {myDistrictIssues.length > 0
-                        ? `${Math.round((hoveredStatus.value / myDistrictIssues.length) * 100)}% of ${authorityDistrictName}`
+                        ? `${Math.round((hoveredStatus.value / myDistrictIssues.length) * 100)}% (${authorityDistrictName})`
                         : "0%"}
-                      {hoveredStatus.budgetInr ? ` · Est. ₹${hoveredStatus.budgetInr.toLocaleString("en-IN")}` : ""}
+                      {hoveredStatus.budgetInr ? ` · ${a11y.estPrefix} ₹${hoveredStatus.budgetInr.toLocaleString("en-IN")}` : ""}
                     </p>
                   </div>
                   <span className="text-lg font-black text-indigo-700 tabular-nums">
@@ -399,7 +480,7 @@ export default function Governance3DAnalytics({
                 </div>
               ) : (
                 <span className="text-[11px] text-slate-300/80 bg-white/10 px-3 py-1 rounded-full border border-white/10">
-                  Hover or click any 3D pillar to inspect &amp; jump to Triage
+                  {a11y.hoverInspectHint}
                 </span>
               )}
             </div>
@@ -476,10 +557,10 @@ export default function Governance3DAnalytics({
           <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between gap-2 flex-wrap">
             <div>
               <span className="text-[10px] font-extrabold uppercase tracking-widest text-emerald-600">
-                Chart 2 · Statewide Benchmarking
+                {a11y.chart2Badge}
               </span>
               <h3 className="text-sm font-extrabold text-slate-900">
-                All-Districts 3D Comparison (Resolved vs Pending vs Overdue)
+                {a11y.chart2Title}
               </h3>
             </div>
             <div className="flex bg-slate-100 rounded-lg p-0.5 text-[11px] font-bold">
@@ -490,7 +571,7 @@ export default function Governance3DAnalytics({
                   districtChartMode === "grouped" ? "bg-white text-slate-900 shadow-sm" : "text-slate-500"
                 }`}
               >
-                <TrendingUp size={11} /> Grouped
+                <TrendingUp size={11} /> {a11y.grouped}
               </button>
               <button
                 type="button"
@@ -499,7 +580,7 @@ export default function Governance3DAnalytics({
                   districtChartMode === "stacked" ? "bg-white text-slate-900 shadow-sm" : "text-slate-500"
                 }`}
               >
-                <Layers size={11} /> Stacked
+                <Layers size={11} /> {a11y.stacked}
               </button>
             </div>
           </div>
@@ -516,12 +597,12 @@ export default function Governance3DAnalytics({
                 <div className="bg-white/95 backdrop-blur-md text-slate-900 rounded-xl px-3.5 py-2 shadow-xl border border-emerald-200 flex items-center gap-3 text-xs">
                   <div>
                     <p className="font-extrabold text-slate-900">
-                      {hoveredDistrict.name} ({hoveredDistrict.total} total)
+                      {hoveredDistrict.name} ({hoveredDistrict.total} {a11y.totalWord})
                     </p>
                     <p className="text-[11px] text-slate-600 flex items-center gap-2 mt-0.5">
-                      <span className="text-emerald-700 font-bold">✓ {hoveredDistrict.resolved} Resolved</span>
-                      <span className="text-sky-700 font-bold">⏳ {hoveredDistrict.pending} Active</span>
-                      <span className="text-red-600 font-bold">⚠ {hoveredDistrict.overdue} Overdue</span>
+                      <span className="text-emerald-700 font-bold">✓ {hoveredDistrict.resolved} {a11y.resolvedWord}</span>
+                      <span className="text-sky-700 font-bold">⏳ {hoveredDistrict.pending} {a11y.activeWord}</span>
+                      <span className="text-red-600 font-bold">⚠ {hoveredDistrict.overdue} {a11y.overdueWord}</span>
                     </p>
                   </div>
                   <span className="text-sm font-black text-emerald-700 bg-emerald-50 px-2 py-1 rounded-lg">
@@ -530,7 +611,7 @@ export default function Governance3DAnalytics({
                 </div>
               ) : (
                 <span className="text-[11px] text-slate-300/80 bg-white/10 px-3 py-1 rounded-full border border-white/10">
-                  Live across Bengaluru, Mysuru, Shivamogga, Mangaluru, Hubballi-Dharwad &amp; Belagavi
+                  {a11y.liveAcross}
                 </span>
               )}
             </div>
@@ -648,16 +729,16 @@ export default function Governance3DAnalytics({
           <div className="p-3 bg-slate-50 border-t border-slate-100 flex items-center justify-between gap-2 flex-wrap text-[11px]">
             <div className="flex items-center gap-3 font-semibold text-slate-700">
               <span className="inline-flex items-center gap-1.5">
-                <ShieldCheck size={12} className="text-emerald-600" /> Resolved
+                <ShieldCheck size={12} className="text-emerald-600" /> {a11y.resolvedWord}
               </span>
               <span className="inline-flex items-center gap-1.5">
-                <Layers size={12} className="text-sky-600" /> Pending / Active
+                <Layers size={12} className="text-sky-600" /> {a11y.activeWord}
               </span>
               <span className="inline-flex items-center gap-1.5">
-                <AlertTriangle size={12} className="text-red-600" /> Overdue SLA
+                <AlertTriangle size={12} className="text-red-600" /> {a11y.overdueWord}
               </span>
             </div>
-            <span className="text-slate-400 font-medium">Auto-updates on every ticket transition</span>
+            <span className="text-slate-400 font-medium">{a11y.autoUpdates}</span>
           </div>
         </div>
       </div>

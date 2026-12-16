@@ -3,6 +3,7 @@ import { useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { MapPin, CheckCircle2, ChevronDown, Loader2, RotateCcw } from "lucide-react";
 import { Language } from "@/lib/types";
+import { translations } from "@/lib/i18n";
 import { KARNATAKA_DISTRICTS, Ward } from "@/lib/karnatakaData";
 
 interface Props {
@@ -13,6 +14,7 @@ interface Props {
 }
 
 export default function WardDetector({ lang, defaultDistrictId = "", defaultWardId = "", onWardSelect }: Props) {
+  const t = translations[lang];
   const [detecting, setDetecting] = useState(false);
   const [selectedDistrictId, setSelectedDistrictId] = useState(defaultDistrictId);
   const [selectedWardId, setSelectedWardId] = useState(defaultWardId);
@@ -94,7 +96,7 @@ export default function WardDetector({ lang, defaultDistrictId = "", defaultWard
     <div className="space-y-2">
       <div className="flex items-center justify-between">
         <label className="block text-xs font-semibold text-slate-600 uppercase tracking-wide">
-          District &amp; Ward
+          {t.districtAndWard}
         </label>
         {/* GPS button — top-level, always accessible */}
         <button
@@ -119,7 +121,7 @@ export default function WardDetector({ lang, defaultDistrictId = "", defaultWard
           ) : (
             <MapPin size={12} />
           )}
-          {detecting ? "Locating…" : gpsVerified ? "GPS ✓" : gpsError ? "Retry GPS" : "Use GPS"}
+          {detecting ? t.locating : gpsVerified ? t.gpsVerified : gpsError ? t.retryGps : t.useGps}
         </button>
       </div>
 
@@ -145,7 +147,7 @@ export default function WardDetector({ lang, defaultDistrictId = "", defaultWard
           className="w-full appearance-none bg-white border border-slate-200 rounded-xl px-4 py-2.5 text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-400 pr-8 cursor-pointer"
           aria-label="Select District"
         >
-          <option value="">Select District (Karnataka)</option>
+          <option value="">{t.selectDistrict}</option>
           {KARNATAKA_DISTRICTS.map((d) => (
             <option key={d.id} value={d.id}>{d.name}</option>
           ))}
@@ -169,7 +171,7 @@ export default function WardDetector({ lang, defaultDistrictId = "", defaultWard
                 className="w-full appearance-none bg-white border border-slate-200 rounded-xl px-4 py-2.5 text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-400 pr-8 cursor-pointer"
                 aria-label="Select Ward"
               >
-                <option value="">Select Ward</option>
+                <option value="">{t.ward}</option>
                 {wards.map((w) => (
                   <option key={w.id} value={w.id}>{w.name}</option>
                 ))}

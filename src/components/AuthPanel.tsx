@@ -1,6 +1,7 @@
 "use client";
 import { motion, AnimatePresence } from "framer-motion";
 import { Role, Language } from "@/lib/types";
+import { translations } from "@/lib/i18n";
 import RoleSwitcher from "./RoleSwitcher";
 import CitizenForm from "./forms/CitizenForm";
 import AuthorityForm from "./forms/AuthorityForm";
@@ -13,19 +14,19 @@ interface Props {
   onLangChange: (l: Language) => void;
 }
 
-const roleHeadings: Record<"citizen" | "authority", { title: string; subtitle: string }> = {
-  citizen: {
-    title: "Citizen Login",
-    subtitle: "Access your civic services dashboard",
-  },
-  authority: {
-    title: "Authority Login",
-    subtitle: "Executive governance secure gateway",
-  },
-};
-
 export default function AuthPanel({ role, onRoleChange, lang, onLangChange }: Props) {
   const activeRole: "citizen" | "authority" = role === "authority" ? "authority" : "citizen";
+  const t = translations[lang];
+  const roleHeadings: Record<"citizen" | "authority", { title: string; subtitle: string }> = {
+    citizen: {
+      title: t.citizenLoginTitle,
+      subtitle: t.citizenLoginSub,
+    },
+    authority: {
+      title: t.authorityLoginTitle,
+      subtitle: t.authorityLoginSub,
+    },
+  };
 
   return (
     <div className="min-h-full flex flex-col justify-between bg-[#F8FAFC]">
@@ -91,7 +92,7 @@ export default function AuthPanel({ role, onRoleChange, lang, onLangChange }: Pr
       {/* Footer */}
       <div className="px-6 pb-4 text-center">
         <p className="text-xs text-slate-400">
-          © 2024 NagarPulse · Smart Municipal Governance Platform
+          {t.platformFooter}
         </p>
       </div>
     </div>
