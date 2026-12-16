@@ -146,15 +146,9 @@ function makeDispatchToken(): string {
   return `np_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
 }
 
-const SEED_TOKENS: Record<string, string> = {
-  "1": "np_demo_w24_8841",
-  "2": "np_demo_w24_8792",
-};
+const SEED_TOKENS: Record<string, string> = {};
 
-const SEEDED_ACTIVE_TOKENS: Record<string, StoredDispatchTokenEntry> = {
-  "NGR-W24-8841": { token: "np_demo_w24_8841", ticketId: "#NGR-W24-8841", issuedAt: new Date().toISOString() },
-  "NGR-W24-8792": { token: "np_demo_w24_8792", ticketId: "#NGR-W24-8792", issuedAt: new Date().toISOString() },
-};
+const SEEDED_ACTIVE_TOKENS: Record<string, StoredDispatchTokenEntry> = {};
 
 function buildDefaultWardSubordinates(): Subordinate[] {
   const result: Subordinate[] = [...SUBORDINATES];
@@ -352,6 +346,7 @@ interface IssueCtx {
   ) => void;
   findIssueBySlug: (slug: string) => MapPin | undefined;
   ensureCitySeedIssues: (districtId: string, wardId?: string, wardName?: string, districtName?: string) => void;
+  clearAllIssues: () => void;
 }
 
 const Ctx = createContext<IssueCtx>({
@@ -388,6 +383,7 @@ const Ctx = createContext<IssueCtx>({
   registerTokenIssue: () => null,
   findIssueBySlug: () => undefined,
   ensureCitySeedIssues: () => {},
+  clearAllIssues: () => {},
 });
 
 export function IssueProvider({ children }: { children: ReactNode }) {
@@ -419,23 +415,13 @@ export function IssueProvider({ children }: { children: ReactNode }) {
     if (typeof window === "undefined") return;
 
     const sanitizeStoredIssues = (parsed: MapPin[]): MapPin[] => {
-      const sanitizedParsed = parsed.map((item) => {
+      // Strip any old seed-reporter phone numbers that shouldn't appear as "mine"
+      return parsed.map((item) => {
         if (item.reporterId?.startsWith("seed_comm_")) {
-          const seedMatch = SEEDED_MOCK_ISSUES.find((s) => s.id === item.id);
-          if (seedMatch) {
-            return {
-              ...item,
-              reportedByMobile: seedMatch.reportedByMobile,
-              reporterPhone: seedMatch.reporterPhone,
-              isMine: false,
-            };
-          }
+          return { ...item, isMine: false };
         }
         return item;
       });
-      const parsedIds = new Set(sanitizedParsed.map((i) => i.id));
-      const missingSeeds = SEEDED_MOCK_ISSUES.filter((s) => !parsedIds.has(s.id));
-      return [...sanitizedParsed, ...missingSeeds];
     };
 
     const syncFromStorage = () => {
@@ -619,25 +605,6 @@ export function IssueProvider({ children }: { children: ReactNode }) {
       window.removeEventListener("focus", onWindowFocus);
       window.removeEventListener("storage", onStorage);
       document.removeEventListener("visibilitychange", onVisibility);
-    };
-  }, []);
-
-  useEffect(() => {
-    if (!hydratedRef.current || typeof window === "undefined") return;
-    try {
-      window.localStorage.setItem(STORAGE_ISSUES_KEY, JSON.stringify(issues));
-      window.localStorage.setItem(STORAGE_STAFF_KEY, JSON.stringify(fieldStaff));
-      window.localStorage.setItem(STORAGE_DISPATCHES_KEY, JSON.stringify(dispatches));
-      window.localStorage.setItem(STORAGE_ACTIVE_TOKENS_KEY, JSON.stringify(activeTokens));
-      window.localStorage.setItem(STORAGE_USER_CONFIRMS_KEY, JSON.stringify(userConfirms));
-    } catch {
-      // Ignore quota errors
-    }
-  }, [issues, fieldStaff, dispatches, activeTokens, userConfirms]);
-
-  useEffect(() => {
-    return () => {
-      if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current);
     };
   }, []);
 
@@ -1636,91 +1603,31 @@ export function IssueProvider({ children }: { children: ReactNode }) {
     return reconstructed;
   }, [findIssueBySlug]);
 
-  const ensureCitySeedIssues = useCallback((
-    districtId: string,
-    wardId?: string,
-    wardName?: string,
-    districtName?: string,
-  ) => {
-    if (!districtId) return;
-    if (issuesRef.current.some((i) => i.districtId === districtId)) return;
-
-    const dist = KARNATAKA_DISTRICTS.find((d) => d.id === districtId);
-    if (!dist) return;
-    const ward = dist.wards.find((w) => w.id === wardId || w.name === wardName) ?? dist.wards[0];
-    if (!ward) return;
-
-    const now = Date.now();
-    const rawSeeded: MapPin[] = [
-      {
-        id: `seed-${dist.id}-1`,
-        ticketId: `#NGR-${dist.id.slice(0, 3).toUpperCase()}-101`,
-        category: "pothole",
-        categoryIcon: "AlertTriangle",
-        title: `Road Surface Repair Needed in ${ward.name.split("•")[1]?.trim() || ward.name}`,
-        rootCause: "Heavy Rain Erosion",
-        landmark: `Main Junction, ${ward.name}`,
-        severity: "high",
-        priority: "urgent",
-        status: "work_in_progress",
-        confirmations: 8,
-        reportedBy: "Citizen Reporter",
-        reportedByMobile: "9000000101",
-        reporterId: "seed_comm_1",
-        reporterPhone: "9000000101",
-        reportedAt: new Date(now - 36 * 3_600_000).toISOString(),
-        description: `Road surface damage reported by residents near ${ward.name}.`,
-        x: 360,
-        y: 280,
-        lat: Number((ward.lat + 0.0011).toFixed(5)),
-        lng: Number((ward.lng + 0.0009).toFixed(5)),
-        districtId: dist.id,
-        districtName: districtName ?? dist.name,
-        wardId: ward.id,
-        wardNumber: extractWardNumber(ward.name),
-        wardName: ward.name,
-        ward: ward.name,
-        beforeImage: "https://images.unsplash.com/photo-1515162305285-0293e4767cc2?w=600&q=80",
-        isMine: false,
-      },
-      {
-        id: `seed-${dist.id}-2`,
-        ticketId: `#NGR-${dist.id.slice(0, 3).toUpperCase()}-102`,
-        category: "streetlight",
-        categoryIcon: "Zap",
-        title: `Streetlight Outage Near ${ward.name}`,
-        rootCause: "Cable Fault",
-        landmark: `Market Road, ${ward.name}`,
-        severity: "medium",
-        priority: "normal",
-        status: "submitted",
-        confirmations: 4,
-        reportedBy: "Local Resident",
-        reportedByMobile: "9000000102",
-        reporterId: "seed_comm_2",
-        reporterPhone: "9000000102",
-        reportedAt: new Date(now - 12 * 3_600_000).toISOString(),
-        description: `LED pole offline along the main pedestrian stretch.`,
-        x: 440,
-        y: 230,
-        lat: Number((ward.lat - 0.0009).toFixed(5)),
-        lng: Number((ward.lng - 0.0012).toFixed(5)),
-        districtId: dist.id,
-        districtName: districtName ?? dist.name,
-        wardId: ward.id,
-        wardNumber: extractWardNumber(ward.name),
-        wardName: ward.name,
-        ward: ward.name,
-        beforeImage: "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=600&q=80",
-        isMine: false,
-      },
-    ];
-    const seeded = rawSeeded.map(ensureIssueAi);
-
-    const nextIssues = [...issuesRef.current, ...seeded];
-    issuesRef.current = nextIssues;
-    setIssues(nextIssues);
+  const clearAllIssues = useCallback(() => {
+    issuesRef.current = [];
+    setIssues([]);
+    writeJsonStorage(STORAGE_ISSUES_KEY, []);
+    dispatchesRef.current = [];
+    setDispatches([]);
+    writeJsonStorage(STORAGE_DISPATCHES_KEY, []);
+    activeTokensRef.current = {};
+    setActiveTokens({});
+    writeJsonStorage(STORAGE_ACTIVE_TOKENS_KEY, {});
+    // Also clear the server-side store
+    void fetch("/api/issues/reset", { method: "POST" }).catch(() => {/* non-fatal */});
   }, []);
+
+  const ensureCitySeedIssues = useCallback((
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    _wardId?: string,
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    _wardName?: string,
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    _districtName?: string,
+  ) => {
+    // Seed injection disabled — only real user-submitted reports are shown
+  }, []);
+
 
   return (
     <Ctx.Provider value={{
@@ -1732,6 +1639,7 @@ export function IssueProvider({ children }: { children: ReactNode }) {
       confirmIssue, getUserConfirmedIds, addComment, addIssueComment, submitNewIssue, deleteIssue, refreshAiAnalysis,
       citizenVerify, assignIssue, approveProof, rejectProof,
       acknowledgeIssue, submitProof, reportDelay, registerTokenIssue, findIssueBySlug, ensureCitySeedIssues,
+      clearAllIssues,
     }}>
       {children}
     </Ctx.Provider>

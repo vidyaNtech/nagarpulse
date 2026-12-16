@@ -1091,7 +1091,7 @@ function IssueRow({ issue, onAssign, onReview, onDelay, onFocus, simOffset = 0, 
 // ── Main Authority Layout ─────────────────────────────────────────────────────
 export default function AuthorityLayout() {
   const { user, logout } = useSession();
-  const { issues, fieldStaff, getStaffActiveCount, latestDispatch, clearLatestDispatch, reportDelay } = useIssues();
+  const { issues, fieldStaff, getStaffActiveCount, latestDispatch, clearLatestDispatch, reportDelay, clearAllIssues } = useIssues();
   const { forCitizen, markRead } = useNotifications();
   const { t } = useLanguage();
   const router = useRouter();
@@ -1106,6 +1106,7 @@ export default function AuthorityLayout() {
   const [flyTarget,    setFlyTarget]    = useState<{ lat: number; lng: number; zoom: number } | null>(null);
   const [simOffset,    setSimOffset]    = useState(0);
   const [authProfileOpen, setAuthProfileOpen] = useState(false);
+  const [confirmReset, setConfirmReset] = useState(false);
   const authorityStamp: OfficerStamp = {
     name: user?.name ?? "Ward Supervisor",
     empId: user?.empId,
@@ -1255,13 +1256,35 @@ export default function AuthorityLayout() {
           {user?.initials ?? "AU"}
         </button>
 
+        {/* Reset / Clear All Reports */}
+        {!confirmReset ? (
+          <button
+            onClick={() => setConfirmReset(true)}
+            title="Reset / Clear All Reports (Demo Prep)"
+            className="hidden sm:flex items-center gap-1.5 min-h-[40px] sm:min-h-0 px-2.5 py-1.5 rounded-lg border border-red-400/40 text-red-300/80 hover:text-red-200 hover:bg-red-900/30 transition-colors text-xs font-semibold flex-shrink-0"
+          >
+            <RefreshCw size={13} />
+            <span className="hidden lg:block">Reset Reports</span>
+          </button>
+        ) : (
+          <div className="hidden sm:flex items-center gap-1.5 bg-red-900/60 border border-red-400/50 rounded-lg px-2 py-1 flex-shrink-0">
+            <span className="text-xs text-red-200 font-semibold whitespace-nowrap">Wipe all?</span>
+            <button
+              onClick={() => { clearAllIssues(); setConfirmReset(false); }}
+              className="px-2 py-0.5 bg-red-600 hover:bg-red-500 text-white rounded text-xs font-bold transition-colors"
+            >Yes</button>
+            <button
+              onClick={() => setConfirmReset(false)}
+              className="px-2 py-0.5 bg-white/10 hover:bg-white/20 text-white rounded text-xs font-semibold transition-colors"
+            >Cancel</button>
+          </div>
+        )}
+
         <button onClick={handleLogout}
           className="flex items-center justify-center gap-1.5 min-h-[40px] sm:min-h-0 px-2.5 py-1.5 rounded-lg border border-white/20 text-white/70 hover:text-white hover:bg-white/10 transition-colors text-xs font-semibold flex-shrink-0">
           <LogOut size={14} /><span className="hidden sm:block">{t.logout}</span>
         </button>
-      </header>
-
-      {/* Mobile view toggle bar (prevents header overflow on 360px–430px screens) */}
+      </header>      {/* Mobile view toggle bar (prevents header overflow on 360px–430px screens) */}
       <div className="lg:hidden flex items-center gap-1 bg-amber-950 text-white px-2 py-1.5 overflow-x-auto flex-shrink-0 border-t border-white/10">
         <button onClick={() => setView("triage")}
           className={`flex items-center gap-1.5 px-3 py-2 min-h-[44px] rounded-lg text-xs font-semibold transition-colors whitespace-nowrap flex-shrink-0 ${view === "triage" ? "bg-white/20 text-white" : "text-amber-200 hover:text-white"}`}>
@@ -1435,14 +1458,28 @@ export default function AuthorityLayout() {
               </div>
             ) : (
               <div className="p-3 space-y-2.5">
-                {displayIssues.map(issue => (
-                  <IssueRow key={issue.id} issue={issue} simOffset={simOffset}
-                    inJurisdiction={isInJurisdiction(issue)}
-                    onAssign={i => setAssignTarget(i)}
-                    onReview={i => setReviewTarget(i)}
-                    onDelay={i => setDelayTarget(i)}
-                    onFocus={i => { setFlyTarget({ lat: i.lat, lng: i.lng, zoom: 16 }); setView("map"); }} />
-                ))}
+                {displayIssues.length === 0 ? (
+                  <div className="flex flex-col items-center justify-center py-16 space-y-3 text-center">
+                    <div className="w-14 h-14 rounded-2xl bg-slate-100 flex items-center justify-center">
+                      <CheckCircle2 size={28} className="text-slate-300" />
+                    </div>
+                    <p className="text-sm font-bold text-slate-500">No reports yet</p>
+                    <p className="text-xs text-slate-400 max-w-xs">
+                      {scopedIssues.length === 0 && issues.length === 0
+                        ? "Submit a civic issue as a Citizen to see it appear here."
+                        : "No issues match the current filter. Try changing the status filter above."}
+                    </p>
+                  </div>
+                ) : (
+                  displayIssues.map(issue => (
+                    <IssueRow key={issue.id} issue={issue} simOffset={simOffset}
+                      inJurisdiction={isInJurisdiction(issue)}
+                      onAssign={i => setAssignTarget(i)}
+                      onReview={i => setReviewTarget(i)}
+                      onDelay={i => setDelayTarget(i)}
+                      onFocus={i => { setFlyTarget({ lat: i.lat, lng: i.lng, zoom: 16 }); setView("map"); }} />
+                  ))
+                )}
               </div>
             )}
           </div>

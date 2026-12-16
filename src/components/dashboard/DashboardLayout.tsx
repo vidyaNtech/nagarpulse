@@ -403,6 +403,15 @@ export default function DashboardLayout() {
               highlightedIssueId={activeHighlightId}
               onPinClick={handlePinClick}
             />
+            {scopedIssues.length === 0 && (
+              <div className="pointer-events-none absolute inset-0 flex items-center justify-center z-[400]">
+                <div className="bg-white/95 backdrop-blur-sm rounded-2xl shadow-lg border border-slate-200 px-6 py-5 text-center max-w-xs mx-4">
+                  <p className="text-2xl mb-2">🏙️</p>
+                  <p className="text-sm font-bold text-slate-700">No reports yet</p>
+                  <p className="text-xs text-slate-400 mt-1">Submit a civic issue to see it appear on the map.</p>
+                </div>
+              </div>
+            )}
             <AnimatePresence>
               {lastSubmittedIssueId && (() => {
                 const livePin = displayIssues.find((i) => i.id === lastSubmittedIssueId);

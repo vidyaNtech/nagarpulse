@@ -5,7 +5,7 @@ import { MapPin, Subordinate } from "@/lib/mockData";
 
 // ── Shared server-side singleton ──────────────────────────────────────────────
 // Module-level store that persists across requests within the same Node.js
-// process. Seeded on first access from data/issues.json (if it exists).
+// process. Loaded on first access from data/issues.json — starts empty.
 
 const DATA_DIR = path.join(process.cwd(), "data");
 const ISSUES_FILE = path.join(DATA_DIR, "issues.json");
@@ -38,47 +38,29 @@ async function persistToFile(issues: MapPin[]) {
 async function initStore(): Promise<void> {
   if (store !== null) return;
 
-  // Dynamically require the seed data (server-side only, no React context)
+  // Load subordinates for the GET response
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const issueStoreMod = require("@/lib/issueStore") as {
-    SEEDED_MOCK_ISSUES: MapPin[];
     ALL_DEFAULT_SUBORDINATES?: Subordinate[];
   };
-  const seedIssues: MapPin[] = issueStoreMod.SEEDED_MOCK_ISSUES ?? [];
   subordinates = issueStoreMod.ALL_DEFAULT_SUBORDINATES ?? [];
 
-  // Start from seed
-  const seedMap = new Map<string, MapPin>(seedIssues.map((i) => [i.id, i]));
+  // Start with an empty store — only persisted real reports are loaded
+  store = new Map<string, MapPin>();
 
-  // Overlay with persisted file data (file wins for same id if updatedAt newer)
+  // Overlay with persisted file data
   try {
     const raw = await fs.readFile(ISSUES_FILE, "utf8");
     const persisted = JSON.parse(raw) as MapPin[];
     if (Array.isArray(persisted)) {
       for (const pi of persisted) {
         if (!pi.id) continue;
-        const existing = seedMap.get(pi.id);
-        if (!existing) {
-          seedMap.set(pi.id, pi);
-        } else {
-          // updatedAt wins
-          const existingTime = existing.updatedAt
-            ? new Date(existing.updatedAt).getTime()
-            : new Date(existing.reportedAt).getTime();
-          const piTime = pi.updatedAt
-            ? new Date(pi.updatedAt).getTime()
-            : new Date(pi.reportedAt).getTime();
-          if (piTime >= existingTime) {
-            seedMap.set(pi.id, pi);
-          }
-        }
+        store.set(pi.id, pi);
       }
     }
   } catch {
     // file doesn't exist yet — that's fine
   }
-
-  store = seedMap;
 }
 
 function getStore(): Map<string, MapPin> {
