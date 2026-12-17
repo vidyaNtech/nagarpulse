@@ -20,6 +20,23 @@ export interface RequestOtpResult {
   error?: string;
 }
 
+function sanitizeClientError(err: string | undefined, fallback: string): string {
+  if (!err) return fallback;
+  const trimmed = err.trim();
+  if (!trimmed) return fallback;
+  if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+    try {
+      const parsed = JSON.parse(trimmed) as { error?: unknown; message?: unknown };
+      if (typeof parsed.error === "string" && parsed.error.trim()) return parsed.error.trim();
+      if (typeof parsed.message === "string" && parsed.message.trim()) return parsed.message.trim();
+    } catch {
+      return fallback;
+    }
+    return fallback;
+  }
+  return trimmed;
+}
+
 export async function sendSmsViaApi(to: string, message: string): Promise<ClientSmsResult> {
   try {
     const res = await fetch("/api/send-sms", {
@@ -33,7 +50,7 @@ export async function sendSmsViaApi(to: string, message: string): Promise<Client
         ok: false,
         success: false,
         simulated: false,
-        error: data.error ?? "Failed to send SMS",
+        error: sanitizeClientError(data.error, "Failed to send SMS via gateway."),
       };
     }
     return data;
@@ -54,7 +71,11 @@ export async function requestOtpViaApi(
     });
     const data = (await res.json()) as RequestOtpResult;
     if (!res.ok) {
-      return { ok: false, simulated: false, error: data.error ?? "Could not send OTP." };
+      return {
+        ok: false,
+        simulated: false,
+        error: sanitizeClientError(data.error, "Could not send OTP via SMS."),
+      };
     }
     return data;
   } catch {

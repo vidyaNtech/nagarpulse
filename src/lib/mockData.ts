@@ -102,6 +102,7 @@ export interface MapPin {
   delayUpdatedBy?: string;
   delayUpdatedByRole?: "authority" | "subordinate";
   delayReports?: DelayReportEntry[];
+  updatedAt?: string;
 }
 
 export interface DelayReportEntry {

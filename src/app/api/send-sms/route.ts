@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { normalizeIndianPhone, sendServerSms } from "@/lib/serverSms";
+import { normalizeIndianPhoneTenDigits, sendServerSms } from "@/lib/serverSms";
 
 export async function POST(req: NextRequest) {
   try {
@@ -25,21 +25,22 @@ export async function POST(req: NextRequest) {
       rawMessage ||
       (rawOtp ? `Your NagarPulse verification OTP is ${rawOtp}. Valid for 5 minutes.` : "");
 
-    if (!rawTo || !message) {
+    const tenDigits = normalizeIndianPhoneTenDigits(rawTo);
+    if (!tenDigits) {
       return NextResponse.json(
-        { ok: false, success: false, error: "Phone number and message (or OTP) are required." },
+        { ok: false, success: false, error: "Valid 10-digit Indian mobile number is required." },
         { status: 400 },
       );
     }
 
-    if (!normalizeIndianPhone(rawTo)) {
+    if (!message) {
       return NextResponse.json(
-        { ok: false, success: false, error: "Invalid phone number. Expected a 10-digit Indian mobile number." },
+        { ok: false, success: false, error: "Message or OTP is required." },
         { status: 400 },
       );
     }
 
-    const result = await sendServerSms(rawTo, message);
+    const result = await sendServerSms(tenDigits, message);
     if (!result.ok) {
       return NextResponse.json(
         {
