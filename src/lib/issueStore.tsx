@@ -105,6 +105,40 @@ function writeJsonStorage(key: string, value: unknown): void {
   }
 }
 
+function getIssueUpdatedAtMs(issue: Partial<MapPin>): number {
+  const candidates = [
+    issue.updatedAt,
+    issue.ratedAt,
+    issue.resolvedAt,
+    issue.authorityVerifiedAt,
+    issue.proofSubmittedAt,
+    issue.workStartedAt,
+    issue.assignedAt,
+    issue.delayUpdatedAt,
+    issue.dispatchedAt,
+    issue.reportedAt,
+  ];
+  let max = 0;
+  for (const c of candidates) {
+    if (!c) continue;
+    const t = new Date(c).getTime();
+    if (Number.isFinite(t) && t > max) max = t;
+  }
+  return max;
+}
+
+function pushToIssuesApi(method: "POST" | "PATCH", payload: Record<string, unknown>): void {
+  if (typeof window === "undefined") return;
+  void fetch("/api/issues", {
+    method,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+    keepalive: true,
+  }).catch(() => {
+    // Ignore transient network errors; local state stays persisted
+  });
+}
+
 export interface StoredDispatchTokenEntry {
   token: string;
   ticketId: string;
@@ -616,6 +650,128 @@ export function IssueProvider({ children }: { children: ReactNode }) {
     };
     window.addEventListener("storage", onStorage);
     document.addEventListener("visibilitychange", onVisibility);
+
+    // Cross-device server polling every 4 seconds + focus sync
+    let cancelled = false;
+    const syncFromServer = async () => {
+      if (cancelled) return;
+      try {
+        const res = await fetch("/api/issues", { cache: "no-store" });
+        if (!res.ok || cancelled) return;
+        const data = (await res.json()) as {
+          ok?: boolean;
+          issues?: MapPin[];
+          officers?: Array<Subordinate & { updatedAt?: string }>;
+          dispatches?: FieldDispatchRecord[];
+          activeTokens?: Record<string, StoredDispatchTokenEntry>;
+          deletedIds?: string[];
+        };
+        if (!data.ok || cancelled) return;
+
+        const deletedSet = new Set(data.deletedIds ?? []);
+        const serverIssues = Array.isArray(data.issues) ? data.issues : [];
+
+        // Merge server issues with local issues by id (latest updatedAt wins)
+        const byId = new Map<string, MapPin>();
+        for (const local of issuesRef.current) {
+          if (!deletedSet.has(local.id)) byId.set(local.id, local);
+        }
+        for (const srv of serverIssues) {
+          if (!srv?.id || deletedSet.has(srv.id)) continue;
+          const curr = byId.get(srv.id);
+          if (!curr || getIssueUpdatedAtMs(srv) >= getIssueUpdatedAtMs(curr)) {
+            byId.set(srv.id, srv.aiAnalysis ? srv : ensureIssueAi(srv));
+          }
+        }
+        const mergedList = Array.from(byId.values()).sort(
+          (a, b) => new Date(b.reportedAt).getTime() - new Date(a.reportedAt).getTime(),
+        );
+        const currSig = issuesRef.current
+          .map((i) => `${i.id}:${i.status}:${getIssueUpdatedAtMs(i)}:${i.confirmations}:${i.comments?.length ?? 0}`)
+          .join("|");
+        const nextSig = mergedList
+          .map((i) => `${i.id}:${i.status}:${getIssueUpdatedAtMs(i)}:${i.confirmations}:${i.comments?.length ?? 0}`)
+          .join("|");
+        if (currSig !== nextSig) {
+          issuesRef.current = mergedList;
+          setIssues(mergedList);
+          writeJsonStorage(STORAGE_ISSUES_KEY, mergedList);
+        }
+
+        // Merge persisted ward officers
+        const serverOfficers = Array.isArray(data.officers) ? data.officers : [];
+        if (serverOfficers.length > 0) {
+          let staffChanged = false;
+          const nextStaff = [...fieldStaffRef.current];
+          for (const srvOff of serverOfficers) {
+            const idx = nextStaff.findIndex(
+              (s) => s.wardId === srvOff.wardId || s.empId.toUpperCase() === srvOff.empId.toUpperCase(),
+            );
+            if (idx === -1) {
+              nextStaff.unshift(srvOff);
+              staffChanged = true;
+            } else {
+              const localOff = nextStaff[idx] as Subordinate & { updatedAt?: string };
+              const srvTs = srvOff.updatedAt ? new Date(srvOff.updatedAt).getTime() : 0;
+              const locTs = localOff.updatedAt ? new Date(localOff.updatedAt).getTime() : 0;
+              if (
+                srvTs >= locTs &&
+                (localOff.name !== srvOff.name ||
+                  localOff.mobile !== srvOff.mobile ||
+                  localOff.wardId !== srvOff.wardId ||
+                  localOff.isActive !== srvOff.isActive)
+              ) {
+                nextStaff[idx] = { ...localOff, ...srvOff };
+                staffChanged = true;
+              }
+            }
+          }
+          if (staffChanged) {
+            fieldStaffRef.current = nextStaff;
+            setFieldStaff(nextStaff);
+            writeJsonStorage(STORAGE_STAFF_KEY, nextStaff);
+          }
+        }
+
+        // Merge dispatches & tokens
+        const serverDisps = Array.isArray(data.dispatches) ? data.dispatches : [];
+        if (serverDisps.length > 0) {
+          const dispMap = new Map<string, FieldDispatchRecord>();
+          for (const d of dispatchesRef.current) {
+            if (!deletedSet.has(d.issueId)) dispMap.set(d.issueId, d);
+          }
+          for (const d of serverDisps) {
+            if (!deletedSet.has(d.issueId)) dispMap.set(d.issueId, d);
+          }
+          const nextDisps = Array.from(dispMap.values());
+          if (nextDisps.length !== dispatchesRef.current.length) {
+            dispatchesRef.current = nextDisps;
+            setDispatches(nextDisps);
+            writeJsonStorage(STORAGE_DISPATCHES_KEY, nextDisps);
+          }
+        }
+        if (data.activeTokens && typeof data.activeTokens === "object") {
+          const nextTokens = { ...activeTokensRef.current, ...data.activeTokens };
+          if (Object.keys(nextTokens).length !== Object.keys(activeTokensRef.current).length) {
+            activeTokensRef.current = nextTokens;
+            setActiveTokens(nextTokens);
+            writeJsonStorage(STORAGE_ACTIVE_TOKENS_KEY, nextTokens);
+          }
+        }
+      } catch {
+        // Offline / server unavailable -> continue with localStorage
+      }
+    };
+
+    void syncFromServer();
+    const pollIv = setInterval(() => void syncFromServer(), 4000);
+    const onFocusSync = () => {
+      syncFromStorage();
+      void syncFromServer();
+    };
+    window.removeEventListener("focus", syncFromStorage);
+    window.addEventListener("focus", onFocusSync);
+
     return () => {
       clearInterval(pollInterval);
       window.removeEventListener("focus", onWindowFocus);
@@ -731,6 +887,7 @@ export function IssueProvider({ children }: { children: ReactNode }) {
       writeJsonStorage(STORAGE_USER_CONFIRMS_KEY, nextConfirms);
     }
 
+    const nowIso = new Date().toISOString();
     const nextIssues = issuesRef.current.map((iss) => {
       if (iss.id !== id) return iss;
       const count = iss.confirmations + 1;
@@ -740,9 +897,10 @@ export function IssueProvider({ children }: { children: ReactNode }) {
         ...iss,
         confirmations: count,
         priority: esc ?? iss.priority,
+        updatedAt: nowIso,
         history: [
           ...(iss.history ?? []),
-          ...(histNote ? [{ at: new Date().toISOString(), by: "System", role: "authority" as const, action: histNote }] : []),
+          ...(histNote ? [{ at: nowIso, by: "System", role: "authority" as const, action: histNote }] : []),
         ],
       };
     });
@@ -750,6 +908,9 @@ export function IssueProvider({ children }: { children: ReactNode }) {
     setIssues(nextIssues);
     writeJsonStorage(STORAGE_ISSUES_KEY, nextIssues);
     const hypedTarget = nextIssues.find((i) => i.id === id);
+    if (hypedTarget) {
+      pushToIssuesApi("PATCH", { issue: hypedTarget });
+    }
     if (hypedTarget && userKey) {
       addNotification({
         ticketId: hypedTarget.ticketId,
@@ -802,21 +963,27 @@ export function IssueProvider({ children }: { children: ReactNode }) {
       authorPhone: authorPhone?.trim() || undefined,
       text: clean,
     };
+    let updatedCommentIssue: MapPin | undefined;
     const nextIssues = issuesRef.current.map((iss) => {
       const matches =
         iss.id.toLowerCase() === cleanTarget ||
         iss.ticketId.toLowerCase() === cleanTarget ||
         iss.ticketId.replace(/^#/, "").toLowerCase() === cleanTargetNoHash;
       if (!matches) return iss;
-      return {
+      updatedCommentIssue = {
         ...iss,
         comments: [...(iss.comments ?? []), comment],
+        updatedAt: nowIso,
         history: appendHistory(iss, comment.by, "citizen", `Added community comment`, clean),
       };
+      return updatedCommentIssue;
     });
     issuesRef.current = nextIssues;
     setIssues(nextIssues);
     writeJsonStorage(STORAGE_ISSUES_KEY, nextIssues);
+    if (updatedCommentIssue) {
+      pushToIssuesApi("PATCH", { issue: updatedCommentIssue });
+    }
   }, []);
 
   const addIssueComment = useCallback((
@@ -829,7 +996,10 @@ export function IssueProvider({ children }: { children: ReactNode }) {
   }, [addComment]);
 
   const submitNewIssue = useCallback((issue: MapPin): MapPin => {
-    const normalized = normalizeNewIssue(issue, issuesRef.current);
+    const normalized = {
+      ...normalizeNewIssue(issue, issuesRef.current),
+      updatedAt: new Date().toISOString(),
+    };
     const nextIssues = [normalized, ...issuesRef.current];
     issuesRef.current = nextIssues;
     setIssues(nextIssues);
@@ -901,6 +1071,7 @@ export function IssueProvider({ children }: { children: ReactNode }) {
     }
 
     removeNotificationsForIssue(id);
+    pushToIssuesApi("PATCH", { action: "delete_issue", id });
     setLatestDispatch((curr) => (curr?.issueId === id ? null : curr));
     setLastSubmittedIssueId((curr) => (curr === id ? null : curr));
     return true;
@@ -940,6 +1111,7 @@ export function IssueProvider({ children }: { children: ReactNode }) {
         citizenRating: reopen ? undefined : rating,
         citizenFeedback: feedback,
         ratedAt: reopen ? undefined : nowIso,
+        updatedAt: nowIso,
         history: appendHistory(
           iss, citizenName, "citizen",
           reopen
@@ -951,6 +1123,8 @@ export function IssueProvider({ children }: { children: ReactNode }) {
     issuesRef.current = nextIssues;
     setIssues(nextIssues);
     writeJsonStorage(STORAGE_ISSUES_KEY, nextIssues);
+    const syncedIssue = nextIssues.find((i) => i.id === id);
+    if (syncedIssue) pushToIssuesApi("PATCH", { issue: syncedIssue });
     notify(target, reopen ? "reopened" : "resolved");
     const verifiedIssue = nextIssues.find((i) => i.id === id);
     if (verifiedIssue) patchIssueToServer(verifiedIssue);
@@ -1069,6 +1243,7 @@ export function IssueProvider({ children }: { children: ReactNode }) {
         deadline,
         priority,
         assignedAt: nowIso,
+        updatedAt: nowIso,
         history: appendHistory(
           iss,
           stamp,
@@ -1089,13 +1264,19 @@ export function IssueProvider({ children }: { children: ReactNode }) {
     writeJsonStorage(STORAGE_DISPATCHES_KEY, nextDispatches);
 
     const slugKey = ticketSlug(target.ticketId).toUpperCase();
+    const tokenEntry = { token, ticketId: target.ticketId, issuedAt: nowIso };
     const nextTokens = {
       ...activeTokensRef.current,
-      [slugKey]: { token, ticketId: target.ticketId, issuedAt: nowIso },
+      [slugKey]: tokenEntry,
     };
     activeTokensRef.current = nextTokens;
     setActiveTokens(nextTokens);
     writeJsonStorage(STORAGE_ACTIVE_TOKENS_KEY, nextTokens);
+
+    const updatedIssue = nextIssues.find((i) => i.id === id);
+    if (updatedIssue) {
+      pushToIssuesApi("PATCH", { issue: updatedIssue, dispatch: record, tokenEntry });
+    }
 
     setLatestDispatch(record);
 

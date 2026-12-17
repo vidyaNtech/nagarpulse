@@ -655,7 +655,7 @@ export default function OfficialRosterLoginForm({ role, lang }: Props) {
                   </p>
                   <p className="text-xs text-white/95 mt-0.5 font-medium leading-snug">
                     {otpProvider === "fast2sms"
-                      ? `Primary SIM gateway offline — OTP sent to +91 ${maskMobile(verifiedOfficer.mobile)} via Fast2SMS backup.`
+                      ? `Daily TextBee limit reached — OTP sent to +91 ${maskMobile(verifiedOfficer.mobile)} via Fast2SMS.`
                       : `OTP sent to +91 ${maskMobile(verifiedOfficer.mobile)} via SMS.`}
                   </p>
                 </div>

@@ -575,7 +575,7 @@ export default function CitizenForm({ lang }: Props) {
                     </p>
                     <p className="text-xs text-white/95 mt-0.5 leading-snug">
                       {loginOtpProvider === "fast2sms"
-                        ? `Primary SIM gateway offline — OTP sent to +91 ${maskMobile(loginMobile)} via Fast2SMS backup.`
+                        ? `Daily TextBee limit reached — OTP sent to +91 ${maskMobile(loginMobile)} via Fast2SMS.`
                         : `OTP sent to +91 ${maskMobile(loginMobile)} via SMS.`}
                     </p>
                   </div>
@@ -662,7 +662,7 @@ export default function CitizenForm({ lang }: Props) {
                       </p>
                       <p className="text-xs text-white/95 mt-0.5 leading-snug">
                         {regOtpProvider === "fast2sms"
-                          ? `Primary SIM gateway offline — OTP sent to +91 ${maskMobile(regMobile)} via Fast2SMS backup.`
+                          ? `Daily TextBee limit reached — OTP sent to +91 ${maskMobile(regMobile)} via Fast2SMS.`
                           : `OTP sent to +91 ${maskMobile(regMobile)} via SMS.`}
                       </p>
                     </div>
@@ -788,7 +788,7 @@ export default function CitizenForm({ lang }: Props) {
                       </p>
                       <p className="text-xs text-white/95 mt-0.5 leading-snug">
                         {forgotOtpProvider === "fast2sms"
-                          ? `Primary SIM gateway offline — OTP sent to +91 ${maskMobile(forgotMobile)} via Fast2SMS backup.`
+                          ? `Daily TextBee limit reached — OTP sent to +91 ${maskMobile(forgotMobile)} via Fast2SMS.`
                           : `OTP sent to +91 ${maskMobile(forgotMobile)} via SMS.`}
                       </p>
                     </div>
