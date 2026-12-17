@@ -347,6 +347,7 @@ interface IssueCtx {
   findIssueBySlug: (slug: string) => MapPin | undefined;
   ensureCitySeedIssues: (districtId: string, wardId?: string, wardName?: string, districtName?: string) => void;
   clearAllIssues: () => void;
+  updateReporterIdentity: (oldMobile: string, newMobile: string, newName: string) => void;
 }
 
 const Ctx = createContext<IssueCtx>({
@@ -384,6 +385,7 @@ const Ctx = createContext<IssueCtx>({
   findIssueBySlug: () => undefined,
   ensureCitySeedIssues: () => {},
   clearAllIssues: () => {},
+  updateReporterIdentity: () => {},
 });
 
 export function IssueProvider({ children }: { children: ReactNode }) {
@@ -1642,6 +1644,44 @@ export function IssueProvider({ children }: { children: ReactNode }) {
     return reconstructed;
   }, [findIssueBySlug]);
 
+  const updateReporterIdentity = useCallback((
+    oldMobile: string,
+    newMobile: string,
+    newName: string,
+  ) => {
+    const cleanOld = oldMobile.replace(/\D/g, "");
+    const cleanNew = newMobile.replace(/\D/g, "");
+    const cleanName = newName.trim();
+    if (!cleanOld && !cleanNew) return;
+
+    const now = new Date().toISOString();
+    let changed = false;
+
+    const nextIssues = issuesRef.current.map((iss) => {
+      const matchesMobile =
+        (cleanOld && (iss.reportedByMobile === cleanOld || iss.reporterPhone === cleanOld)) ||
+        (cleanNew && (iss.reportedByMobile === cleanNew || iss.reporterPhone === cleanNew));
+      if (!matchesMobile) return iss;
+
+      changed = true;
+      const updated: MapPin = {
+        ...iss,
+        reportedBy:      cleanName || iss.reportedBy,
+        reporterName:    cleanName || iss.reporterName,
+        reportedByMobile: cleanNew || iss.reportedByMobile,
+        reporterPhone:   cleanNew || iss.reporterPhone,
+        updatedAt:       now,
+      };
+      patchIssueToServer(updated);
+      return updated;
+    });
+
+    if (!changed) return;
+    issuesRef.current = nextIssues;
+    setIssues(nextIssues);
+    writeJsonStorage(STORAGE_ISSUES_KEY, nextIssues);
+  }, []);
+
   const clearAllIssues = useCallback(() => {
     issuesRef.current = [];
     setIssues([]);
@@ -1682,7 +1722,7 @@ export function IssueProvider({ children }: { children: ReactNode }) {
       confirmIssue, getUserConfirmedIds, addComment, addIssueComment, submitNewIssue, deleteIssue, refreshAiAnalysis,
       citizenVerify, assignIssue, approveProof, rejectProof,
       acknowledgeIssue, submitProof, reportDelay, registerTokenIssue, findIssueBySlug, ensureCitySeedIssues,
-      clearAllIssues,
+      clearAllIssues, updateReporterIdentity,
     }}>
       {children}
     </Ctx.Provider>
