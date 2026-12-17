@@ -398,6 +398,15 @@ export function IssueProvider({ children }: { children: ReactNode }) {
 
   const issuesRef = useRef<MapPin[]>(issues);
   issuesRef.current = issues;
+
+  /** Fire-and-forget: push a single updated issue to the server API */
+  const patchIssueToServer = (issue: MapPin) => {
+    void fetch("/api/issues", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(issue),
+    }).catch(() => {/* non-fatal */});
+  };
   const fieldStaffRef = useRef<Subordinate[]>(fieldStaff);
   fieldStaffRef.current = fieldStaff;
   const dispatchesRef = useRef<FieldDispatchRecord[]>(dispatches);
@@ -488,7 +497,12 @@ export function IssueProvider({ children }: { children: ReactNode }) {
       try {
         const res = await fetch("/api/issues");
         if (!res.ok) return;
-        const data = (await res.json()) as { issues: MapPin[]; wardOfficers?: Subordinate[] };
+        const data = (await res.json()) as {
+          issues: MapPin[];
+          wardOfficers?: Subordinate[];
+          profiles?: Record<string, unknown>[];
+          storage?: string;
+        };
         if (!Array.isArray(data.issues)) return;
 
         // Merge: for each server issue, latest updatedAt wins
@@ -551,7 +565,7 @@ export function IssueProvider({ children }: { children: ReactNode }) {
     };
 
     void syncWithServer();
-    const pollInterval = setInterval(() => { void syncWithServer(); }, 4000);
+    const pollInterval = setInterval(() => { void syncWithServer(); }, 3000);
     const onWindowFocus = () => { void syncWithServer(); };
     window.addEventListener("focus", onWindowFocus);
 
@@ -936,6 +950,8 @@ export function IssueProvider({ children }: { children: ReactNode }) {
     setIssues(nextIssues);
     writeJsonStorage(STORAGE_ISSUES_KEY, nextIssues);
     notify(target, reopen ? "reopened" : "resolved");
+    const verifiedIssue = nextIssues.find((i) => i.id === id);
+    if (verifiedIssue) patchIssueToServer(verifiedIssue);
     if (!reopen) {
       const ownerMobile = target.reporterPhone ?? target.reportedByMobile ?? requesterPhone;
       if (ownerMobile) {
@@ -1122,6 +1138,8 @@ export function IssueProvider({ children }: { children: ReactNode }) {
     setIssues(nextIssues);
     writeJsonStorage(STORAGE_ISSUES_KEY, nextIssues);
     notify(target, "pending_approval");
+    const approvedIssue = nextIssues.find((i) => i.id === id);
+    if (approvedIssue) patchIssueToServer(approvedIssue);
   }, [notify]);
 
   const rejectProof = useCallback((id: string, note: string, authority: string | OfficerStamp) => {
@@ -1140,7 +1158,10 @@ export function IssueProvider({ children }: { children: ReactNode }) {
     });
     issuesRef.current = nextIssues;
     setIssues(nextIssues);
+    writeJsonStorage(STORAGE_ISSUES_KEY, nextIssues);
     if (target) notify(target, "reopened");
+    const rejectedIssue = nextIssues.find((i) => i.id === id);
+    if (rejectedIssue) patchIssueToServer(rejectedIssue);
   }, [notify]);
 
   const acknowledgeIssue = useCallback((id: string, officer: string | OfficerStamp, eta?: string) => {
@@ -1160,6 +1181,8 @@ export function IssueProvider({ children }: { children: ReactNode }) {
     setIssues(nextIssues);
     writeJsonStorage(STORAGE_ISSUES_KEY, nextIssues);
     if (target) notify(target, "work_in_progress");
+    const ackedIssue = nextIssues.find((i) => i.id === id);
+    if (ackedIssue) patchIssueToServer(ackedIssue);
   }, [notify]);
 
   const submitProof = useCallback((
@@ -1232,6 +1255,8 @@ export function IssueProvider({ children }: { children: ReactNode }) {
     setIssues(nextIssues);
     writeJsonStorage(STORAGE_ISSUES_KEY, nextIssues);
     if (target) notify(target, "proof_uploaded", stamp.name);
+    const proofIssue = nextIssues.find((i) => i.id === id);
+    if (proofIssue) patchIssueToServer(proofIssue);
   }, [notify]);
 
   const reportDelay = useCallback((
@@ -1291,6 +1316,8 @@ export function IssueProvider({ children }: { children: ReactNode }) {
     issuesRef.current = nextIssues;
     setIssues(nextIssues);
     writeJsonStorage(STORAGE_ISSUES_KEY, nextIssues);
+    const delayedIssue = nextIssues.find((i) => i.id === id);
+    if (delayedIssue) patchIssueToServer(delayedIssue);
 
     const citizenMobile = target.reporterPhone ?? target.reportedByMobile;
     if (citizenMobile) {
@@ -1441,6 +1468,13 @@ export function IssueProvider({ children }: { children: ReactNode }) {
     setDispatches(nextDisps);
     writeJsonStorage(STORAGE_DISPATCHES_KEY, nextDisps);
 
+    // Push officer update to server so other devices see the change
+    void fetch("/api/issues", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "upsert_officer", wardOfficer: savedMember }),
+    }).catch(() => {/* non-fatal */});
+
     return { ok: true as const, member: savedMember };
   }, []);
 
@@ -1484,6 +1518,11 @@ export function IssueProvider({ children }: { children: ReactNode }) {
     fieldStaffRef.current = nextStaff;
     setFieldStaff(nextStaff);
     writeJsonStorage(STORAGE_STAFF_KEY, nextStaff);
+    void fetch("/api/issues", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "upsert_officer", wardOfficer: member }),
+    }).catch(() => {/* non-fatal */});
     return { ok: true as const, member };
   }, []);
 
@@ -1613,8 +1652,12 @@ export function IssueProvider({ children }: { children: ReactNode }) {
     activeTokensRef.current = {};
     setActiveTokens({});
     writeJsonStorage(STORAGE_ACTIVE_TOKENS_KEY, {});
-    // Also clear the server-side store
-    void fetch("/api/issues/reset", { method: "POST" }).catch(() => {/* non-fatal */});
+    // Clear both the server-side Redis store and the file fallback
+    void fetch("/api/issues", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "clear_all" }),
+    }).catch(() => {/* non-fatal */});
   }, []);
 
   const ensureCitySeedIssues = useCallback((
